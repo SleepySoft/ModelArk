@@ -1,158 +1,271 @@
 # ModelArk 模型方舟
 
-> 中文说明（早期版本，部分细节以英文 [README.md](README.md) 为准）。English README: [README.md](README.md)
+**清单驱动的个人 AI 开源模型档案馆。**
+一份 YAML 文件 —— `catalog.yaml` —— 同时充当详细索引和下载规则；`archive.py` 负责判断哪些还没下、可靠地把它们下回来、校验，并记账。本地网页监控台实时显示进度并可直接控制下载；下好的一部分模型可以按磁带容量“切卷”，连同索引一起冷存储。
 
-个人 AI 开源模型档案馆：**一份 `catalog.yaml` 同时充当"详细索引"和"下载规则"**。
-以后新增/替换模型、调整量化档位，只改 `catalog.yaml`；`archive.py` 负责判断"哪些没下、怎么下、下完没"。
+[English](README.md) | 简体中文
 
-```
-<项目目录>\
-├─ archive.py          主脚本（status / plan / sync / verify / index / scan / cut / state / ui）
-├─ ui.py               本地 Web 监控台（只读，浏览器实时看进度/速度/队列）
-├─ catalog.yaml        馆藏清单 = 索引 + 驱动规则（唯一需要手工维护的文件）
-├─ tape_ledger.yaml    磁带状态台账：记录了哪些来源已切到哪卷磁带（cut 自动写，state 可改）
+---
+
+## 为什么需要 ModelArk
+
+手工下几个模型仓库很容易；难的是一份**经过挑选、可校验、达到数 TB 规模**的馆藏：原版加合理的量化档位、按档位分好、跨磁盘和磁带、还带一份“存了什么、在哪、是否完整”的账本。
+
+ModelArk 把清单当作唯一真相来源：
+
+- **你**在 `catalog.yaml` 里描述**要什么**：每个模型是什么、为什么值得收藏、从哪来、要下哪些文件（原版权重、GGUF 量化）。
+- **工具**负责**怎么下**：哪些已在本地、上游是否更新、如何断点续传、磁盘不够时何时拒绝、下完校验什么、该往磁带台账里记什么。
+
+加模型、换版本、调量化档位，都只需改这一个文件。
+
+## 特性
+
+- **单一真相来源** —— `catalog.yaml` 里同时是给人看的索引（简介、许可、上游仓库、来源角色、标签）和给机器看的规则（预设、include 通配符、正则匹配、体积估算、档位）。
+- **档位化收藏** —— 每个条目有档位（`1` 精简、`2` 推荐、`3` 全量）；`sync --tier N` 收档位 ≤ N 的来源，还可以再按分类或指定 key 过滤。
+- **多量化档位，但有底线** —— 保留原版权重（BF16 / FP8）加上合理的 GGUF 档位（Q8_0 / Q6_K / Q4_K_M）；1–3 bit 那种极端量化在设计上排除。
+- **可续传的多连接下载** —— Hugging Face 来源走 `aria2c`（`-x 16 -s 16 -j 4`），靠 `.aria2` 控制文件断点续传；ModelScope 镜像用 `modelscope` CLI；没有 aria2 时回退到 `huggingface_hub.snapshot_download`。
+- **判定正确** —— 半成品永远不会被当成完整文件；全部文件到位后才写 `_archive.json`；单实例锁阻止两个 sync 同时跑；重启后优先续传已下了一半的分片。
+- **磁盘护栏** —— 可配置的剩余空间保留量（`min_free_gb`）。来源“预估体积 + 保留量 > 剩余空间”就直接跳过（记 `no_space`），而不是把盘塞满；空间释放后看门狗会自动续下。
+- **本地网页监控台** —— `archive.py ui` 提供纯标准库实现的页面（<http://127.0.0.1:8765>）：实时速度曲线、分片进度与 ETA、当前阶段、档位进度、队列、事件日志、可搜索的馆藏表；还能在浏览器里重启下载或切换档位。
+- **看门狗** —— 日志长时间无更新时自动重启卡住的 sync；`no_space` 结束且空间重新充足后自动续下。
+- **磁带式冷归档** —— `cut` 把选定来源按指定容量（如 1.5 TB / 2.5 TB 磁带）移进一个卷目录，生成 `index.yaml`、`README.md`、`SHA256SUMS`，并写入 `tape_ledger.yaml`；之后 `sync` 不会再重下，除非你明确解除。
+- **校验与索引** —— `verify [--hash]` 按清单校验大小与 SHA-256；`index` 重新生成 `INDEX.md` 与 `manifest.csv`。
+- **发现新模型** —— `scan` 定期扫 Hugging Face 上指定机构的新发布，输出候选报告，不会自动改清单。
+
+## 仓库结构
+
+```text
+ModelArk/
+├─ archive.py          # 主命令行：status / plan / sync / verify / index / scan / cut / state / ui
+├─ ui.py               # 本地网页监控台（仅用标准库，127.0.0.1:8765）
+├─ catalog.yaml        # 馆藏清单：索引 + 下载规则（唯一需要手工维护的文件）
 ├─ requirements.txt
-├─ ark.cmd             快捷入口（等价于 .venv\Scripts\python.exe archive.py ...）
-├─ INDEX.md            脚本生成：人类可读的档案馆总目录（含每个模型的说明/来源/状态）
-├─ manifest.csv        脚本生成：机器可读的文件级清单
-├─ reports\            scan 报告、sync 日志（sync_tier1_*.log）、ui.log
-├─ cuts\               切卷暂存区：cuts\<卷名>\（models\ + index.yaml + README.md + SHA256SUMS）
-└─ models\             实际权重存放处
-   └─ <category>\<key>\<source_id>\
-        ├─ ...模型文件...
-        └─ _archive.json  归档标记：revision、文件列表、大小、sha256、时间
+├─ ark.cmd             # Windows 快捷入口：.venv\Scripts\python.exe archive.py %*
+├─ LICENSE
+│
+├─ models/             # 实际权重（已被 git 忽略）
+│  └─ <分类>/<key>/<来源id>/
+│     ├─ ...模型文件...
+│     └─ _archive.json # 完成标记：revision、文件列表、大小、sha256、时间
+├─ cuts/               # 磁带切卷暂存区（已被 git 忽略）
+├─ reports/            # sync / scan / UI 日志（已被 git 忽略）
+├─ tape_ledger.yaml    # 哪些来源上了哪卷磁带（本地状态，已被 git 忽略）
+├─ INDEX.md            # 生成物：带状态的总目录（已被 git 忽略）
+└─ manifest.csv        # 生成物：机器可读清单（已被 git 忽略）
 ```
+
+## 环境要求
+
+- Python 3.10+（在 3.13 上开发）
+- `pip install -r requirements.txt` —— `huggingface_hub`、`PyYAML`、`modelscope`
+- 可选但推荐：`PATH` 里有 [aria2c](https://aria2.github.io/)（或在 `settings.aria2_path` / 环境变量 `ARIA2C` 指定）。没有它则回退到 `huggingface_hub`（较慢）。
+- 支持 Windows、Linux、macOS；监控台只用 Python 标准库。
 
 ## 快速开始
 
-```powershell
-cd <项目目录>
-.\ark.cmd status                       # 总览：每个条目下了没有、多大
-.\ark.cmd plan --tier 1                # 演练：档位1（精简档）将下载什么、多大，不联网下载大文件
-.\ark.cmd sync --tier 1                # 真正下载档位1；已完成的来源直接跳过（零网络）
-.\ark.cmd index                        # 刷新 INDEX.md / manifest.csv
-.\ark.cmd verify --hash                # 校验本地文件大小与 SHA256
-.\ark.cmd cut --size 2.5T --name T2026-01 --dry-run   # 预览：按分类切一卷 2.5T 磁带的内容（不动文件）
-.\ark.cmd cut --size 2.5T --name T2026-01             # 生成 cuts\T2026-01\ 并把这些来源标为"已上磁带"
-.\ark.cmd state list                   # 查看磁带状态台账
-.\ark.cmd state disk --cut T2026-01    # 整卷改回"在盘/可重新下载"（切出目录还在就自动移回）
-.\ark.cmd ui                           # 启动本地监控台 http://127.0.0.1:8765/ （自动开浏览器）
+```bash
+git clone https://github.com/SleepySoft/ModelArk.git
+cd ModelArk
+python -m venv .venv
+# Windows: .venv\Scripts\activate      Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+
+python archive.py status               # 总览：哪些下了、哪些没下
+python archive.py plan --tier 1        # 演练：档位 1 会下什么、多大
+python archive.py sync --tier 1        # 下载档位 1（可中断，再跑一次即续传）
+python archive.py index                # 刷新 INDEX.md / manifest.csv
+python archive.py verify --hash        # 校验文件大小与 SHA-256
+python archive.py ui                   # 监控台 http://127.0.0.1:8765
 ```
 
-`ui` 是只读的本地网页（Python 标准库实现，监听 127.0.0.1:8765）：每 2 秒刷新一次，显示已归档总量/来源数、档位进度、aria2 正在下载的分片与每个分片的速度/ETA、速度曲线、刚完成的来源、后续队列、日志事件，以及可搜索的完整馆藏清单（可切换档位 / 只看未完成）。`ui --port 9000` 可换端口，`ui --no-open` 只起服务不开浏览器。
+Windows 下可用 `ark.cmd` 包装：`ark.cmd sync --tier 1`。
 
-`sync` 是**可中断、可重跑**的：每个来源下完才写 `_archive.json`；中断后重跑会续传缺口。
-`sync` 只处理不到 1 小时前已检查过的"已完整"来源外的情况，完整来源默认不联网；`--check-update` 才会去问上游是否有新提交，`--update` 才会更新到新修订并保留历史记录。
+## 命令行参考
 
-### 子命令一览
-
-| 命令 | 作用 |
+| 命令 | 说明 |
 |---|---|
-| `status` | 列出每个条目各来源的归档状态（未下 / 未标记 / 不完整 / 完整）与体积 |
-| `plan [--tier N] [--category C] [--only k1,k2] [--include-optional]` | 只算不下载：解析过滤规则，列出将下载的文件数与精确体积、磁盘余量拦截 |
-| `sync ...` | 按清单下载；支持 `--dry-run`、`--include-optional`（含选配原版仓）、`--update`、`--check-update` |
-| `verify [--hash]` | 校验已归档来源；`--hash` 对 `_archive.json` 里记录了 sha256 的文件重算校验 |
-| `index` | 重新生成 `INDEX.md`（详细索引）与 `manifest.csv` |
-| `scan` | 扫 `catalog.yaml` 里 `scan.orgs` 机构的新发布模型，输出 `reports\candidates_日期.md`，不会自动改动清单 |
-| `cut --size 2.5T --name T2026-01 [--dry-run] [--policy category\|greedy] [--margin 0.97] [--dest D] [--only ...]` | 按容量切一卷上磁带：把选中的来源移到 `cuts\<卷名>\models\`，写 `index.yaml`/`README.md`/`SHA256SUMS`，并把来源标记为"已上磁带"（`sync` 之后不再下载） |
-| `state list` | 列出每卷磁带包含的来源、时间、体积 |
-| `state disk --cut <卷名>` 或 `state disk <key\|key/source>...` | 解除磁带标记（恢复为在盘/可重新下载）；整卷解除时若 `cuts\<卷名>\models` 还在本地会自动移回 `models\` |
-| `state tape <key\|key/source>... [--cut 卷名]` | 手工把来源标为已上磁带（只改状态、不移动文件） |
-| `ui [--port N] [--no-open]` | 启动本地 Web 监控台（只读），浏览器实时查看下载进度、速度、队列与馆藏清单 |
+| `status` | 列出每个条目/来源的归档状态（未下 / 未标记 / 不完整 / 完整 / 已上磁带）与体积。 |
+| `plan [--tier N] [--category C] [--only k1,k2] [--include-optional]` | 只算不下：解析过滤规则，列出将下载的文件与精确体积，报告被磁盘空间拦截的来源。 |
+| `sync [--tier N] [--category C] [--only k1,k2] [--dry-run] [--include-optional] [--update] [--check-update]` | 按清单下载。已完整的来源跳过，不访问网络。 |
+| `verify [--hash]` | 校验已归档来源；`--hash` 对记录了 sha256 的文件重算校验。 |
+| `index` | 重新生成 `INDEX.md`（详细索引）与 `manifest.csv`。 |
+| `scan` | 扫 `scan.orgs` 里的机构有什么新模型；输出 `reports/candidates_<日期>.md`。 |
+| `cut --size 2.5T --name T2026-01 [--dry-run] [--policy category\|greedy] [--margin 0.97] [--dest D] [--only ...] [--tier N] [--category C]` | 切一卷磁带：把选中的来源移进 `cuts/<name>/models/`，写 `index.yaml` / `README.md` / `SHA256SUMS`，并把这些来源标为“已上磁带”。 |
+| `state list` | 列出每卷磁带含哪些来源、时间、体积。 |
+| `state disk --cut <卷名>` 或 `state disk <key\|key/source>...` | 解除磁带标记（恢复为在盘 / 可重下）。整卷解除时若切出目录还在本地，会自动把 `models/` 移回。 |
+| `state tape <key\|key/source>... [--cut 卷名]` | 手工把来源标为已上磁带（只改状态，不移动文件）。 |
+| `ui [--port N] [--no-open]` | 启动本地监控台（只读视图 + 重启/切档控制）。 |
 
-## 目录与预算
+全局选项：`--root DIR` 覆盖清单里的 `archive_root`；`--catalog FILE` 指定别的清单文件。
 
-当前清单：**80 个条目、94 个下载来源**，七大类：
+## `catalog.yaml` 怎么用
 
-| 分类目录 | 内容 | 条目数 |
+顶层字段：
+
+| 字段 | 说明 |
+|---|---|
+| `schema` | 清单格式版本（当前 `1`）。 |
+| `project` | 项目名，显示在监控台上。 |
+| `archive_root` | 模型文件存放位置；`null` → `<项目目录>/models`。 |
+| `reports_dir` | 日志与报告存放位置；`null` → `<项目目录>/reports`。 |
+| `settings` | 下载器配置（见下表）。 |
+| `scan` | `scan` 用的机构列表、阈值与正则排除规则。 |
+| `presets` | 命名通配符组（如 `original`），供来源引用。 |
+| `models` | 条目列表。 |
+
+### 条目字段
+
+| 字段 | 说明 |
+|---|---|
+| `key` | 唯一短名，同时是本地目录名（小写、连字符）。 |
+| `name` | 展示名称。 |
+| `category` | 一级目录：`llm-current`、`llm-classic`、`image`、`video`、`audio`、`embedding`、`vision`。 |
+| `tier` | `1` 精简 / `2` 推荐 / `3` 全量。 |
+| `license` | 许可备注（粗略记录，以上游仓库为准）。 |
+| `tags` | 标签，便于检索。 |
+| `about` | 这是什么、为什么收进档案馆。 |
+| `sources[]` | 该模型的下载来源，可以多个（见下表）。 |
+
+### 来源字段
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 来源短名，同时是本地子目录名（`original`、`gguf` …）。 |
+| `site` | `hf` = Hugging Face，`modelscope` = 魔搭镜像（用于受限仓库）。 |
+| `repo` | 仓库 ID，如 `Qwen/Qwen3.8-27B`。 |
+| `role` | 这个来源装的是什么的文字说明。 |
+| `presets` | 引用顶部的通配符组（如 `[original]`）。 |
+| `include` | 额外的通配符（fnmatch，匹配仓库内相对路径）。 |
+| `match` | 匹配仓库内相对路径的正则，优先于通配符；用来精确挑 GGUF 分位文件。 |
+| `approx_gb` | 预估体积，用于磁盘护栏（HF 来源运行时再按 API 结果核对）。 |
+| `optional` | `true` = 选配来源，默认不下，需 `sync --include-optional`。 |
+| `revision` | 可选，锁定分支/提交；不写则首次下载时锁定当时的 commit。 |
+
+### 示例
+
+```yaml
+  - key: qwen3.8-27b
+    name: Qwen3.8-27B
+    category: llm-current
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 稠密, 多模态, 27B]
+    about: >
+      27B 稠密多模态主力模型……
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3.8-27B
+        role: 原版 BF16 母本（safetensors）
+        presets: [original]
+        approx_gb: 51.8
+      - id: gguf
+        site: hf
+        repo: unsloth/Qwen3.8-27B-GGUF
+        role: GGUF 量化 Q8_0 / UD-Q6_K / UD-Q4_K_M，含 mmproj
+        match: '^Qwen3\.8-27B-(Q8_0|UD-Q6_K|UD-Q4_K_M)\.gguf$|^mmproj-BF16\.gguf$'
+        approx_gb: 63.8
+```
+
+### 设置（`settings:` 块）
+
+| 字段 | 默认值 | 含义 |
 |---|---|---|
-| `llm-current` | 2025–2026 当前主力大语言模型（Qwen3.8/4、Gemma-4、gpt-oss、DeepSeek V4、GLM-5.x、Kimi K3、MiniMax、MiMo、Mistral-Large-4 等） | 21 |
-| `llm-classic` | 历史经典（GPT-2、BERT、T5、ChatGLM-6B、Qwen2.5/Qwen3、Mistral-7B、Llama-2/3.1/3.3/4、Mixtral、DeepSeek-V3/R1、BLOOM） | 19 |
-| `image` | SD1.5、SDXL、SD3、FLUX.1/2 系、Qwen-Image 系、Z-Image-Turbo | 11 |
-| `video` | Wan2.2 系、HunyuanVideo、LTX-2.5、MiniMax-H3 | 6 |
+| `min_free_gb` | `300` | 剩余空间保留量。`体积 + 保留量 > 剩余空间` 时跳过该来源。 |
+| `max_workers` | `8` | `huggingface_hub` 回退路径的并发数。 |
+| `retries` | `3` | 每个来源的重试次数。 |
+| `proxy` | `null` | 可选 HTTP(S) 代理，如 `http://127.0.0.1:7890`。 |
+| `hf_endpoint` | `null` | 备用 Hugging Face 端点（镜像站），如 `https://hf-mirror.com`。 |
+| `downloader` | `auto` | `auto`（有 aria2c 就用，否则 hub）、`aria2` 或 `hub`。 |
+| `aria2_path` | `null` | `aria2c` 路径；`null` → 环境变量 `ARIA2C` 或 `PATH`。 |
+| `aria2_connections` | `16` | `-x` 每服务器连接数。 |
+| `aria2_split` | `16` | `-s` 每文件分片数。 |
+| `aria2_jobs` | `4` | `-j` 同时下载的文件数。 |
+
+## 选档原则：量化梯度
+
+重要的模型尽量保留多档，**不上 IQ1/IQ2/Q1/Q2/Q3 这类极端低比特量化**：
+
+- **原版** —— BF16 / 原生 FP8 权重（`original` 来源）
+- **高档 GGUF** —— Q8_0 / UD-Q8_K_XL
+- **中档 GGUF** —— Q6_K / UD-Q6_K(_XL)
+- **底线 GGUF** —— Q4_K_M / UD-Q4_K_M / UD-Q4_K_XL
+
+MoE 模型在 Q4 底线之上多给 Q6/Q8 档；最大的那一批模型归入档位 3。
+
+## 受限（gated）仓库
+
+HF 上标了 gated（需登录/同意协议）的仓库不去硬闯，默认清单里改用：
+
+- **魔搭 ModelScope 镜像**（`site: modelscope`）—— FLUX.1/2、SD3/SD3.5、SDXL、LTX-2.5、SAM3、Stable Audio Open、pyannote、EmbeddingGemma-300m，以及 Llama 3.1-8B / 3.3-70B / 4-Scout 的原版；
+- **开放的社区 GGUF 仓库**（`site: hf`）—— 如 TheBloke / unsloth 的量化版本。
+
+## 可靠性：续传、锁与看门狗
+
+- **完成标记最后写。** 只有来源的全部文件都到位才写 `_archive.json`；半成品显示为 `UNMARKED` / `INCOMPLETE`，绝不计为完成。
+- **有 `.aria2` 控制文件 = 没下完** —— 哪怕文件大小已经等于最终大小（aria2 会预分配），也一律继续续传，不单凭大小判定。
+- **重跑同一条命令即续传。** `sync` 会重新解析清单（已有标记时锁定记录的 revision），只下缺失或大小不符的文件；aria2 从 `.aria2` 续，hub 回退从 `.cache` 续。
+- **半成品优先。** 来源重启时，已有进度的文件（有 `.aria2` 控制文件）排在前面，先把快下完的分片续完，而不是被 `-j` 并发位卡在新分片后面。
+- **不留孤儿 aria2。** Windows 下 aria2c 带 `--stop-with-process=<python pid>` 启动，父进程死掉它也随之退出。
+- **单实例锁**（`.sync.lock`，内容为 PID）。第二个 `sync` 以退出码 2 退出；进程已死的陈旧锁自动清理。
+- **优雅中断。** Ctrl+C 保留已完成的分片、刷新 `manifest.csv`、以 130 退出；aria2 每 10 秒保存一次控制文件（`--auto-save-interval=10`），被强杀最多只回退几秒。
+- **更新。** `sync --update --only <key>` 把来源更新到新 revision，旧 revision 记进 `_archive.json` 的 `history`。
+- **看门狗（监控台进程内）。** 日志长时间无更新时自动重启 sync；`no_space` 结束后空间重新足够时自动续下。
+
+## 网页监控台
+
+`python archive.py ui` → <http://127.0.0.1:8765>（`--port` 换端口，`--no-open` 不自动开浏览器）。页面每 2 秒刷新一次，显示：
+
+- 总计：已归档体积 / 来源数、当前档位进度、实时速度、磁盘剩余
+- **当前下载** —— aria2 各分片的进度、连接数、ETA
+- **速度曲线**、**档位进度**、**最近完成**、**队列**（按清单顺序，只列档位 ≤ 当前运行的档位）、**日志事件**
+- 可搜索的**馆藏表**，支持档位筛选与“只看未完成”
+
+页面上的按钮可**重启下载**（`POST /api/restart`，可带 `{"tier": N}`）：旧的 sync 被要求优雅退出、aria2 冲刷控制文件，然后新的 sync 从断点接着跑。
+
+## 磁带切卷与恢复（cut / state）
+
+当磁盘放不下全部时，把已归档的一段“切”成磁带容量的目录，拷到磁带（如 LTFS 挂载后直接复制）再删本地：
+
+```bash
+python archive.py cut --size 1.5T --name T2026-01 --dry-run   # 预览：选中哪些、填充率多少
+python archive.py cut --size 1.5T --name T2026-01             # 真正切：移进 cuts/T2026-01/ 并标为已上磁带
+python archive.py state list                                  # 查看磁带卷
+python archive.py state disk --cut T2026-01                   # 解除整卷（目录还在就自动移回）
+```
+
+- **容量** —— `--size` 按十进制字节计（`2.5T` = 2.5×10¹² 字节），默认 `--margin 0.97` 留 3% 余量；也可以写 `--size 2200Gi`。
+- **策略** —— 默认 `--policy category`：按清单分类顺序装，同一分类遇到第一个装不下的来源就停止该分类（不跳着挑小件）；`--policy greedy` 才是跳过装不下的继续用小件填满。
+- **只切“干净”的来源** —— 必须是 `COMPLETE`、目录下没有 `.aria2` 残留、且未上过磁带；`--only` / `--category` / `--tier` 可缩小范围，选配来源需 `--include-optional`。
+- **卷内结构** —— `cuts/<卷名>/`：`models/...`（与 `models/` 同构，恢复时直接拷回）、`index.yaml`（机读索引，含每个文件的路径/大小/sha256）、`README.md`（怎么拷、怎么校验、怎么恢复）、`SHA256SUMS`（`sha256sum -c` 格式）。
+- **台账** —— `cut` 在移动文件**之前**先把来源写入 `tape_ledger.yaml`，所以之后 `sync` 会跳过它们；`status` 显示 `TAPE`，`ui` 显示“已上磁带”并计入档位进度。
+- **并发** —— `cut` 会占用同一把 `.sync.lock`，sync 在跑时会拒绝执行。
+- **恢复 / 改状态** —— `state disk --cut <卷名>` 解除整卷（切出目录还在就把 `models/` 移回）；`state disk <key/source>` 只解除单个来源；`state tape <key|key/source> --cut <卷名>` 手工标回磁带。
+
+## 默认清单里有什么
+
+仓库自带的 `catalog.yaml` 是作者个人的精选馆藏：**80 个条目、94 个来源**，分七类：
+
+| 分类 | 内容 | 条目数 |
+|---|---|---:|
+| `llm-current` | 2025–2026 当前主力 LLM（Qwen3.8/4、Gemma-4、gpt-oss、DeepSeek V4、GLM-5.x、Kimi K3、MiniMax、MiMo、Mistral-Large-4 等） | 21 |
+| `llm-classic` | 历史经典（GPT-2、BERT、T5、ChatGLM-6B、Qwen2.5/3、Mistral-7B、Llama-2/3.1/3.3/4、Mixtral、DeepSeek-V3/R1、BLOOM） | 19 |
+| `image` | SD1.5、SDXL、SD3、FLUX.1/2、Qwen-Image、Z-Image-Turbo | 11 |
+| `video` | Wan2.2、HunyuanVideo、LTX-2.5、MiniMax-H3 | 6 |
 | `audio` | Whisper v3/turbo、Kokoro、VoxCPM2、Qwen3-TTS、Parakeet、MiniMax-Music3、Stable Audio Open、pyannote | 9 |
 | `embedding` | all-MiniLM-L6-v2、BGE-M3、BGE-reranker-v2-m3、EmbeddingGemma | 5 |
 | `vision` | CLIP、Florence-2、DeepSeek-OCR、GLM-OCR、Unlimited-OCR、Qwen3-VL、SAM3、MiniCPM | 9 |
 
-三档预算（按 `approx_gb` 估算，含选配以外的全部来源）：
+三档预算（估算，不含选配来源）：**档位 1 ≈ 1.3 TB · 档位 2 ≈ 5.7 TB · 档位 3 ≈ 13.7 TB**。
 
-- **档位 1 精简**：44 条，约 **1.32 TB**（D 盘 1716.7GB 空闲，下载后仍留约 360G，刚好可容纳）
-- **档位 2 推荐**：66 条，约 **5.75 TB**
-- **档位 3 全量**：80 条，约 **13.74 TB**
+> 清单只是 YAML —— 换成你自己的列表即可。字段说明也写在 `catalog.yaml` 文件头的注释里。
 
-D 盘放不下档位 2/3：可以把 `catalog.yaml` 的 `archive_root` 指到空间更大的盘，或手工分批 `sync --category ...` / `--only ...` 到不同盘再整理。`settings.min_free_gb`（默认 300）是硬护栏：任何来源下载前若"预估体积 + 余量 > 剩余空间"会直接跳过并在汇总里报 `no_space`。
+## 说明与免责声明
 
-## 量化梯度规则（写入清单的选档原则）
+- ModelArk **不托管、不分发**模型权重，只从各自上游仓库下载；每个模型仍受其自身许可约束（见 `license` 字段，以上游仓库为准）。
+- 清单里的 `license` 只是粗略备注，不构成法律意见。
+- 下载速度受上游和你的网络限制；`settings.proxy`、`settings.hf_endpoint` 以及 aria2 参数用于适配不同环境。
 
-每个重要模型尽量保留多档，**不上 IQ1/IQ2/Q1/Q2/Q3 这类极端量化**：
+## 许可
 
-- 原版母本：BF16 / 原生 FP8（`original` 来源）
-- 高档 GGUF：Q8_0 / UD-Q8_K_XL
-- 中档 GGUF：Q6_K / UD-Q6_K(_XL)
-- 底线 GGUF：Q4_K_M / UD-Q4_K_M / UD-Q4_K_XL
-
-MoE 模型（如 MiniMax-M3、GLM-5.3-Flash、Qwen3.8-Flash-Next）以 Q4 为底线、多给 Q6/Q8 档；超大模型（GLM-5.2/5.3、DeepSeek-V4-Pro、Kimi-K3、LTX-2.5、FLUX.2-dev、MiniMax-H3 等）归入档位 3。
-
-## 受限模型的处理
-
-HF 上标了 gated（需登录/申请）的仓库不硬闯，清单里已经改用：
-
-- **魔搭 ModelScope 镜像整仓**（`site: modelscope`）：FLUX.1/2 系、SD3/SD3.5、SDXL、LTX-2.5、SAM3、Stable Audio Open、pyannote、EmbeddingGemma-300m，以及 Llama-3.1-8B / Llama-3.3-70B / Llama-4-Scout 的魔搭原版；
-- **非受限社区 GGUF**（`site: hf`）：Llama-2-7B-Chat 用 TheBloke GGUF，Llama-3.1-8B / Llama-3.3-70B 用 unsloth GGUF。
-
-## 维护清单的约定
-
-每个 `models` 条目字段：
-
-- `key` 唯一短名，也是本地目录名；`name` 展示名；`category` 分类目录；`tier` 档位 1/2/3
-- `tags` 标签；`license` 许可（粗记，以上游为准）；`about` 这是什么、为什么收藏
-- `sources[]`：`id`（来源子目录名）、`site`（`hf` | `modelscope`）、`repo`、`role`、`presets`（引用顶部 `presets.original` 通配符组）、`include`（额外通配符，fnmatch 匹配仓库内相对路径）、`match`（正则匹配相对路径，用于精确挑文件，优先于通配符）、`approx_gb`（估算体积）、`optional: true`（选配，默认不下，需 `--include-optional`）、`revision`（可选，锁定提交/分支）
-
-改完清单后的标准动作：
-
-1. `.\ark.cmd plan --tier N` —— 确认每个来源都有命中文件、体积合理（若某来源显示 0 文件，说明过滤规则没匹配上，需要补 `include`/`match`）
-2. `.\ark.cmd sync --tier N` —— 下载；失败可重跑续传
-3. `.\ark.cmd index` —— 刷新 INDEX.md / manifest.csv
-
-其他：`settings.proxy` 可填如 `http://127.0.0.1:7890`；`settings.hf_endpoint` 可填镜像站（如 `https://hf-mirror.com`）；二者为 `null` 时直连并沿用系统环境变量。
-
-**下载引擎**：`settings.downloader: auto` 时，HF 来源优先用本机 `aria2c` 多连接下载（`aria2_path`、`-x 16 -s 16 -j 4`，实测持续约 10–15MB/s，远快于 huggingface_hub 单连接约 3–4MB/s），aria2 不可用或没补齐时自动回退 `huggingface_hub.snapshot_download`；魔搭来源走 `modelscope` CLI。下载中的临时文件由 aria2 自己的 `.aria2` 控制文件管理，中断后重跑同一条 `sync` 命令即可续传。
-
-## 中断与续传设计
-
-- **只在全部文件到位后写 `_archive.json`**：没写完的来源在 `status` 里显示为"未标记/未下载"，不会被误判完成。
-- **重跑同一条命令即续传**：`sync` 重新解析清单（有标记时锁定原 revision），只对大小不符/缺失的文件启动下载；aria2 依靠同名 `.aria2` 控制文件从断点续传，`--continue=true` 支持部分文件续写；`huggingface_hub` 回退路径同样支持 `.cache` 续传。
-- **父进程死掉不留下孤儿 aria2**：Windows 下给 aria2 传了 `--stop-with-process=<python pid>`，python 被强杀时 aria2 会自行退出，避免旧任务与新任务同时写同一文件。
-- **单实例锁 `.sync.lock`**：`sync` 启动时写入并持有（内容为 PID）；再次运行 `sync` 若检测到持有进程仍存活会直接退出（退出码 2），陈旧锁（进程已死）自动清理。
-- **Ctrl+C**：打印中断提示、保留已有分片、刷新 `manifest.csv` 后以 130 退出。
-- **已有来源更新**：`sync --update --only <key>` 更新到新修订，旧 revision 记入 `_archive.json` 的 `history`。
-
-## 磁带切卷与离线归档（cut / state）
-
-D 盘不够放更多档位时，把已归档的一部分模型"切"成一卷等大的目录，拷到磁带（1.5T / 2.5T）后删掉即可：
-
-```powershell
-.\ark.cmd cut --size 1.5T --name T2026-01 --dry-run   # 先看选中哪些、填充率多少
-.\ark.cmd cut --size 1.5T --name T2026-01             # 真正切：移动到 cuts\T2026-01\ 并标记
-```
-
-- **容量预算**：`--size` 按标称十进制容量（`2.5T` = 2.5×10¹² 字节），默认再用 `--margin 0.97` 留 3% 余量；`--size 2200Gi` 也可以直接写 GiB。
-- **选材策略**：默认 `--policy category`——按清单分类顺序装，**同一分类里遇到第一个装不下的来源就停止该分类**（不跳着挑后面的小件），换下一个分类继续；这样每卷里每个分类都是从头连续的一段，不会散。`--policy greedy` 才是"跳过装不下的、继续用小件填满"。
-- **只切"干净"的来源**：必须 `COMPLETE` 且目录下没有 `.aria2` 残留（下载中的不切）、未被标为磁带；`--only` / `--category` / `--tier` 可限定范围，选配来源需要 `--include-optional`。
-- **切出目录结构** `<项目目录>\cuts\<卷名>\`：
-  - `models\...` —— 与 `models\` 同构，恢复时直接拷回合并
-  - `index.yaml` —— 机读详细索引：每个来源的名称/简介/许可/主页/仓库/修订/下载时间/字节数，以及每个文件的 `path`、`size`、`sha256`
-  - `README.md` —— 人读版：本卷装了什么、怎么拷到磁带、怎么校验、怎么恢复
-  - `SHA256SUMS` —— `sha256sum -c` 格式（`site: modelscope` 上游未提供哈希的文件不在其中，仅校验大小）
-- **状态语义**：`cut` 会把来源写进 `tape_ledger.yaml` 的 `sources`（含 `cut`、`offloaded_at`、`bytes`）并先在移动前落盘，所以 `sync` 看到标记就直接跳过、不会重下；`status` 显示 `TP`，`verify` 显示 `[磁带]`，`ui` 馆藏表显示"已上磁带"并计入档位进度。
-- **防并发**：`cut` 会占用 `.sync.lock`，`sync` 运行时 `cut` 会拒绝执行（先停下载再切）。
-- **恢复 / 改状态**：`ark state disk --cut T2026-01` 整卷解除（若切出目录还在本地会自动把 `models` 移回）；也可以 `ark state disk qwen3.8-27b/original` 只解除单个来源。解除后文件在盘就直接复用，不在盘下次 `sync` 会补下。手工标回磁带用 `ark state tape <key|key/source> --cut 卷名`。
-
-## 已实测
-
-- 已真实落盘并校验通过：`gpt2`、`bert-base-uncased`、`t5-base`、`kokoro-82m`（含 56 文件与 `_archive.json`、manifest 自动刷新）
-- `plan --tier 3 --include-optional` 全量演练：80 条目 94 来源全部命中文件，无 0 命中来源
-- `verify --hash` 对含 LFS sha256 的权重校验通过
-- `aria2c` 多连接路径以 `bge-m3` 实测通过（16 文件 2.16G，verify --hash 通过）
-- 2026-12-17 23:01 起，档位 1 全量同步已在后台运行（日志 `reports\sync_tier1_20261217.log`），目标全部在 `<项目目录>\models`
-- 断点续传实测：23:03 强杀下载进程（当时 qwen3.8-27b/original 已写 11.9G、无 `_archive.json`），重跑 `sync --tier 1` 后原地续传增长、未重下已完成文件；期间第二次 `sync` 被 `.sync.lock` 拦截（退出码 2）
+[MIT](LICENSE) © SleepySoft

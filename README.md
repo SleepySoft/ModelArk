@@ -3,7 +3,7 @@
 **A manifest-driven personal archive for open-weight AI models.**
 One YAML file — `catalog.yaml` — is both the detailed catalog and the download rulebook. `archive.py` works out what is missing, fetches it reliably, verifies it and records what it did. A local web dashboard shows live progress and lets you control the run; finished collections can be "cut" into tape-sized volumes with their own index for cold storage.
 
-English | [中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md)
 
 ---
 
