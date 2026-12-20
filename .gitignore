@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local data — never commit model weights, cut volumes or logs
+models/
+cuts/
+reports/
+.cache/
+*.log
+
+# Local runtime state
+.sync.lock
+tape_ledger.yaml
+
+# Generated artifacts (recreate with `archive.py index`)
+INDEX.md
+manifest.csv
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini

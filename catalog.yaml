@@ -1,0 +1,1471 @@
+# =============================================================================
+# ModelArk（模型方舟）馆藏清单  —— 既是详细索引，也是下载规则
+# -----------------------------------------------------------------------------
+# 以后新增模型 / 换版本 / 改规则：只改这个文件，然后运行
+#   .venv\Scripts\python.exe archive.py plan   [--tier 2]        # 演练，看要下什么
+#   .venv\Scripts\python.exe archive.py sync   [--tier 2]        # 真正下载
+#   .venv\Scripts\python.exe archive.py index                    # 刷新 INDEX.md / manifest.csv
+#
+# 字段说明（models 列表里的每一项）：
+#   key          条目的唯一短名，同时是本地目录名（小写、连字符）
+#   name         展示名称
+#   category     分类 = 本地一级目录：llm-current / llm-classic / image / video / audio / embedding / vision
+#   tier         档位：1=精简  2=推荐  3=全量（sync --tier N 收 N 及以下）
+#   tags         标签（便于检索）
+#   license      许可（粗略记录，以上游仓库为准）
+#   about        这是什么、为什么值得收进档案馆
+#   sources      下载来源列表（一个重要模型可以既有"原版"又有"GGUF 量化"等多个来源）
+#       id         来源短名，也是该来源的本地子目录名
+#       site       hf = HuggingFace， modelscope = 魔搭（用于 HF 受限模型的镜像）
+#       repo       仓库 ID，如 Qwen/Qwen3.8-27B
+#       role       这个来源装的是什么（会显示在索引里）
+#       presets    使用顶部 presets 里定义的通配符组（如 [original]）
+#       include    额外的通配符（fnmatch，匹配仓库内相对路径）
+#       match      正则表达式（匹配仓库内相对路径），常用于精确挑 GGUF 量化档位
+#       approx_gb  预估下载体积（GB），用于磁盘护栏；HF 来源实际以 API 查询为准
+#       optional   true = 选配来源，默认不下载，需 sync --include-optional
+#       revision   可选，锁定分支/提交；不写则首次下载时自动锁定当时 commit
+# =============================================================================
+schema: 1
+project: ModelArk
+archive_root: null      # null = 默认 <项目目录>/models；想放别的盘就写绝对路径，如 "E:/ModelArk/models"
+reports_dir: null       # null = 默认 <项目目录>/reports
+
+settings:
+  min_free_gb: 300       # 任何下载开始前，磁盘至少保留的剩余空间
+  max_workers: 8         # 单个仓库内并发下载文件数
+  retries: 3             # 单项失败重试次数
+  proxy: null            # 实测 2026-12 本机直连 HF 更快（多连接 aria2 约 10-40MB/s）；若改走代理可填 "http://127.0.0.1:7897"
+  hf_endpoint: null      # 例 "https://hf-mirror.com"；null = 直连 huggingface.co
+  downloader: auto       # auto = 有 aria2c 就用 aria2c 多连接，否则用 huggingface_hub；可强制 hub / aria2
+  aria2_path: null       # null = 自动找 PATH 里的 aria2c（也可用环境变量 ARIA2C 指定完整路径）
+  aria2_connections: 16  # 单文件每服务器连接数 -x
+  aria2_split: 16        # 单文件分片数 -s
+  aria2_jobs: 4          # 同时下载的文件数 -j
+
+# scan 子命令：定期扫描这些机构的新模型，生成候选报告（不会自动加入本清单）
+scan:
+  orgs: [Qwen, deepseek-ai, zai-org, moonshotai, MiniMaxAI, google, openai, mistralai,
+         thinkingmachines, XiaomiMiMo, openbmb, meta-llama, black-forest-labs, Lightricks,
+         Wan-AI, stabilityai, nvidia]
+  days: 30
+  min_likes: 800
+  min_downloads: 100000
+  exclude: '(?i)(gguf|awq|gptq|exl2|mlx|onnx|abliterated|heretic|uncensored|-i1|imatrix|bnb|4bit|8bit)'
+
+# 文件过滤预设：默认只拿 safetensors 权重 + 配置/分词器/代码，排除 .bin/.pth/.onnx 等重复格式
+presets:
+  original:
+    - "*.safetensors"
+    - "*.json"
+    - "*.txt"
+    - "*.model"
+    - "*.py"
+    - "*.jinja"
+    - "*.yaml"
+    - "*.tiktoken"
+
+models:
+
+  # ===========================================================================
+  # 一、当前主力 LLM（2025-2026 年的主打模型）
+  # ===========================================================================
+
+  - key: qwen3.8-27b
+    name: Qwen3.8-27B
+    category: llm-current
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 稠密, 多模态, 27B]
+    about: >
+      阿里 Qwen 2026-08 发布的 27B 稠密多模态主力（支持文本与图像输入），2026 年 HuggingFace 点赞数第一的开源模型；
+      对话、推理、代码与 Agent 能力均衡，可视为当代开源模型的事实基准。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3.8-27B
+        role: 原版 BF16 母本（safetensors）
+        presets: [original]
+        approx_gb: 51.8
+      - id: gguf
+        site: hf
+        repo: unsloth/Qwen3.8-27B-GGUF
+        role: GGUF 量化 Q8_0 / UD-Q6_K / UD-Q4_K_M，含 mmproj
+        match: '^Qwen3\.8-27B-(Q8_0|UD-Q6_K|UD-Q4_K_M)\.gguf$|^mmproj-BF16\.gguf$'
+        approx_gb: 63.8
+
+  - key: qwen4-35b-a3b
+    name: Qwen4-35B-A3B
+    category: llm-current
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, MoE, 多模态, 57B总参/3B激活]
+    about: >
+      Qwen 2026-12 最新发布的 Qwen4 系列开源成员：约 57B 总参、每 token 激活约 3B 的稀疏 MoE 多模态模型，Apache-2.0；
+      主打 Agent 与高效本地推理，是当下最热的新一代开源模型。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen4-35B-A3B
+        role: 原版 BF16 母本（safetensors）
+        presets: [original]
+        approx_gb: 105.9
+      - id: gguf
+        site: hf
+        repo: unsloth/Qwen4-35B-A3B-GGUF
+        role: GGUF 量化 Q8_0 / UD-Q4_K_M，含 mmproj
+        match: '^(Q8_0|UD-Q4_K_M)/|^mmproj-BF16\.gguf$'
+        approx_gb: 89.7
+
+  - key: gemma-4-31b-it
+    name: Gemma-4-31B-it
+    category: llm-current
+    tier: 1
+    license: Gemma Terms of Use
+    tags: [文本, 稠密, 多模态, 31B]
+    about: >
+      Google DeepMind 2026-03 发布的 Gemma 4 系列 31B 稠密多模态模型，开放权重且社区热度极高，适合单卡高质量本地部署。
+    sources:
+      - id: original
+        site: hf
+        repo: google/gemma-4-31B-it
+        role: 原版 BF16 母本
+        presets: [original]
+        approx_gb: 58.3
+      - id: gguf
+        site: hf
+        repo: unsloth/gemma-4-31B-it-GGUF
+        role: GGUF 量化 Q8_0 / Q6_K / Q4_K_M，含 mmproj
+        match: '^gemma-4-31B-it-(Q8_0|Q6_K|Q4_K_M)\.gguf$|^mmproj-BF16\.gguf$'
+        approx_gb: 72.1
+
+  - key: gemma-4-26b-a4b-it
+    name: Gemma-4-26B-A4B-it
+    category: llm-current
+    tier: 1
+    license: Gemma Terms of Use
+    tags: [文本, MoE, 多模态, 26B总参/4B激活]
+    about: >
+      Gemma 4 的 26B 总参 / 4B 激活稀疏 MoE 版本，兼顾质量与速度，2026 年下载量最高的开源模型之一。
+    sources:
+      - id: original
+        site: hf
+        repo: google/gemma-4-26B-A4B-it
+        role: 原版 BF16 母本
+        presets: [original]
+        approx_gb: 48.1
+      - id: gguf
+        site: hf
+        repo: unsloth/gemma-4-26B-A4B-it-GGUF
+        role: GGUF 量化 Q8_0 / UD-Q6_K / UD-Q4_K_M，含 mmproj
+        match: '^gemma-4-26B-A4B-it-(Q8_0|UD-Q6_K|UD-Q4_K_M)\.gguf$|^mmproj-BF16\.gguf$'
+        approx_gb: 63.5
+
+  - key: gemma-4-12b-it
+    name: Gemma-4-12B-it
+    category: llm-current
+    tier: 1
+    license: Gemma Terms of Use
+    tags: [文本, 稠密, 多模态, 12B]
+    about: >
+      Gemma 4 的 12B 稠密版本，16GB 显存即可运行，是 2026 年中端本地部署的热门选择。
+    sources:
+      - id: original
+        site: hf
+        repo: google/gemma-4-12B-it
+        role: 原版 BF16 母本
+        presets: [original]
+        approx_gb: 22.3
+      - id: gguf
+        site: hf
+        repo: unsloth/gemma-4-12b-it-GGUF
+        role: GGUF 量化 Q8_0 / Q6_K / Q4_K_M，含 mmproj
+        match: '^gemma-4-12b-it-(Q8_0|Q6_K|Q4_K_M)\.gguf$|^mmproj-BF16\.gguf$'
+        approx_gb: 27.7
+
+  - key: gemma-4-e4b-it
+    name: Gemma-4-E4B-it
+    category: llm-current
+    tier: 1
+    license: Gemma Terms of Use
+    tags: [文本, 端侧, 多模态, 4B级]
+    about: >
+      Gemma 4 的端侧小模型 E4B（有效约 4B，支持文本/图像/音频/视频输入），可在笔记本与手机端运行，
+      是 2026 年下载量最高的端侧多模态模型之一。
+    sources:
+      - id: original
+        site: hf
+        repo: google/gemma-4-E4B-it
+        role: 原版 BF16 母本
+        presets: [original]
+        approx_gb: 14.9
+
+  - key: gpt-oss-120b
+    name: gpt-oss-120b
+    category: llm-current
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, MoE, 推理, 117B总参/5.1B激活]
+    about: >
+      OpenAI 2025-08 重新开放权重的 MoE 旗舰（117B 总参 / 5.1B 激活，原生 MXFP4 量化），Apache-2.0；
+      推理与工具调用能力强，是 2025-2026 年开放权重的代表作。
+    sources:
+      - id: original
+        site: hf
+        repo: openai/gpt-oss-120b
+        role: 原版 MXFP4 权重（safetensors）
+        presets: [original]
+        approx_gb: 121.6
+      - id: gguf
+        site: hf
+        repo: unsloth/gpt-oss-120b-GGUF
+        role: GGUF 量化 Q8_0 / Q4_K_M
+        match: '^(Q8_0|Q4_K_M)/'
+        approx_gb: 117.5
+
+  - key: gpt-oss-20b
+    name: gpt-oss-20b
+    category: llm-current
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, MoE, 推理, 21B总参/3.6B激活]
+    about: >
+      gpt-oss 的 20B 轻量版本，16GB 内存即可运行，2025 年下载量最高的开放权重模型之一。
+    sources:
+      - id: original
+        site: hf
+        repo: openai/gpt-oss-20b
+        role: 原版 MXFP4 权重（safetensors）
+        presets: [original]
+        approx_gb: 25.7
+      - id: gguf
+        site: hf
+        repo: unsloth/gpt-oss-20b-GGUF
+        role: GGUF 量化 Q8_0 / Q4_K_M
+        match: '^gpt-oss-20b-(Q8_0|Q4_K_M)\.gguf$'
+        approx_gb: 22.1
+
+  - key: inkling-2-mini
+    name: Inkling-2-Mini
+    category: llm-current
+    tier: 1
+    license: 见仓库主页
+    tags: [文本, 多模态, 小型, 2026]
+    about: >
+      Thinking Machines Lab 2026-11 发布的开源小型多模态模型，2026 下半年下载量与点赞最高的小模型之一，
+      代表美国实验室的开放权重路线。
+    sources:
+      - id: original
+        site: hf
+        repo: thinkingmachines/Inkling-2-Mini
+        role: 原版权重
+        presets: [original]
+        approx_gb: 18.8
+      - id: gguf
+        site: hf
+        repo: unsloth/Inkling-2-Mini-GGUF
+        role: GGUF 量化 UD-Q8_K_XL / UD-Q4_K_M，含 mmproj
+        match: '^Inkling-2-Mini-UD-(Q4_K_M|Q8_K_XL)\.gguf$|^mmproj-BF16\.gguf$'
+        approx_gb: 37.4
+
+  - key: qwen3.8-flash-next
+    name: Qwen3.8-Flash-Next
+    category: llm-current
+    tier: 2
+    license: 见仓库主页
+    tags: [文本, MoE, 大模型, 2026]
+    about: >
+      Qwen3.8 系列的大型稀疏 MoE（2026-08），能力贴近前沿但体积可控，是 2026 下半年最受欢迎的大 MoE 之一；
+      仓库为 FP8 级权重，默认收 GGUF 的 Q8_0 与 UD-Q6_K_XL 两档，原版仓库列为选配。
+    sources:
+      - id: gguf
+        site: hf
+        repo: unsloth/Qwen3.8-Flash-Next-GGUF
+        role: GGUF 量化 Q8_0 / UD-Q6_K_XL，含 mmproj
+        match: '^(Q8_0|UD-Q6_K_XL)/|^mmproj-BF16\.gguf$'
+        approx_gb: 333.6
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3.8-Flash-Next
+        role: 原版权重（选配，约 335G）
+        presets: [original]
+        approx_gb: 335.3
+        optional: true
+
+  - key: deepseek-v4.1-flash
+    name: DeepSeek-V4.1-Flash
+    category: llm-current
+    tier: 2
+    license: MIT
+    tags: [文本, MoE, 推理, 552B级, 1M上下文]
+    about: >
+      DeepSeek 2026-09 首发的 V4.1-Flash 系列（稀疏 MoE、约 550B 级、1M 上下文、MIT），此处选 2026-10-17 快照版（点赞最高）；
+      上游 12-14 还有更新快照，可改 repo 替换。默认收原版 + UD-Q4_K_XL 两档。
+    sources:
+      - id: original
+        site: hf
+        repo: deepseek-ai/DeepSeek-V4.1-Flash-1017
+        role: 原版 FP8 权重（母本）
+        presets: [original]
+        approx_gb: 475.3
+      - id: gguf
+        site: hf
+        repo: unsloth/DeepSeek-V4.1-Flash-1017-GGUF
+        role: GGUF 量化 UD-Q4_K_XL（含 mmproj）
+        match: '^UD-Q4_K_XL/|^mmproj-BF16\.gguf$'
+        approx_gb: 466.3
+
+  - key: glm-5.3-flash
+    name: GLM-5.3-Flash
+    category: llm-current
+    tier: 2
+    license: 见仓库主页
+    tags: [文本, MoE, Agent编程, 2026]
+    about: >
+      智谱 2026-08 GLM-5.3 的轻量 MoE 版本，主打 Agent 编程，热度与下载量都很高，是 GLM 系 2026 年的主力开源权重。
+    sources:
+      - id: original
+        site: hf
+        repo: zai-org/GLM-5.3-Flash
+        role: 原版 FP8 权重（母本）
+        presets: [original]
+        approx_gb: 305.8
+      - id: gguf
+        site: hf
+        repo: unsloth/GLM-5.3-Flash-GGUF
+        role: GGUF 量化 UD-Q4_K_XL / UD-Q6_K_XL，含 mmproj
+        match: '^(UD-Q4_K_XL|UD-Q6_K_XL)/|^mmproj-BF16\.gguf$'
+        approx_gb: 458.9
+
+  - key: minimax-m3
+    name: MiniMax-M3
+    category: llm-current
+    tier: 2
+    license: 见仓库主页
+    tags: [文本, MoE, 大模型, 2026]
+    about: >
+      MiniMax 2026-06 发布的旗舰开源 MoE（8 月另有 3.1-Flash 轻量版），原始仓库约 795GB；
+      默认收 GGUF 的 UD-Q4_K_M 与 UD-Q6_K 两档，原版仓库为选配。
+    sources:
+      - id: gguf
+        site: hf
+        repo: unsloth/MiniMax-M3-GGUF
+        role: GGUF 量化 UD-Q4_K_M / UD-Q6_K
+        match: '^(UD-Q4_K_M|UD-Q6_K)/'
+        approx_gb: 577.6
+      - id: original
+        site: hf
+        repo: MiniMaxAI/MiniMax-M3
+        role: 原版 FP8 权重（选配，约 795G）
+        presets: [original]
+        approx_gb: 795.5
+        optional: true
+
+  - key: glm-5.3
+    name: GLM-5.3
+    category: llm-current
+    tier: 3
+    license: GLM-5.3 License（自定义）
+    tags: [文本, MoE, 旗舰, 753B, 2026]
+    about: >
+      智谱 2026-08 的 GLM-5.3 旗舰（753B MoE，agentic coding 能力突出），自定义许可，原始 FP8 级权重约 704GB。
+    sources:
+      - id: original
+        site: hf
+        repo: zai-org/GLM-5.3
+        role: 原版 FP8 权重（母本）
+        presets: [original]
+        approx_gb: 703.8
+
+  - key: glm-5.2
+    name: GLM-5.2
+    category: llm-current
+    tier: 3
+    license: 见仓库主页
+    tags: [文本, MoE, 旗舰, 2026]
+    about: >
+      智谱 2026-06 的 GLM-5.2 旗舰（仓库约 1.4TB），开源许可较友好但体量巨大，仅全量档收录。
+    sources:
+      - id: original
+        site: hf
+        repo: zai-org/GLM-5.2
+        role: 原版权重（母本）
+        presets: [original]
+        approx_gb: 1403.2
+
+  - key: deepseek-v4-pro
+    name: DeepSeek-V4-Pro
+    category: llm-current
+    tier: 3
+    license: MIT
+    tags: [文本, MoE, 旗舰, 1.6T总参/49B激活, 1M上下文]
+    about: >
+      DeepSeek 2026-04 的 V4-Pro 旗舰：1.6T 总参 / 49B 激活 MoE、1M 上下文、MIT 许可，支持非思考/高思考/极限思考三种模式。
+    sources:
+      - id: original
+        site: hf
+        repo: deepseek-ai/DeepSeek-V4-Pro
+        role: 原版权重（母本）
+        presets: [original]
+        approx_gb: 805.4
+
+  - key: kimi-k3
+    name: Kimi-K3
+    category: llm-current
+    tier: 3
+    license: Kimi K3 License（自定义）
+    tags: [文本, MoE, 旗舰, 万亿级, 2026]
+    about: >
+      月之暗面 2026-06 的万亿级 MoE 旗舰，2026 年最强开源模型梯队；另有 2026-11 的 K3.1-Pro 更新版可替换 repo。
+    sources:
+      - id: original
+        site: hf
+        repo: moonshotai/Kimi-K3
+        role: 原版权重（母本）
+        presets: [original]
+        approx_gb: 1453.8
+
+  - key: minimax-m3.1-flash
+    name: MiniMax-M3.1-Flash
+    category: llm-current
+    tier: 3
+    license: 见仓库主页
+    tags: [文本, MoE, 2026]
+    about: >
+      MiniMax M3 家族的 2026-10 轻量更新版（仓库 235GB），全量档收录。
+    sources:
+      - id: original
+        site: hf
+        repo: MiniMaxAI/MiniMax-M3.1-Flash
+        role: 原版权重（母本）
+        presets: [original]
+        approx_gb: 235.1
+
+  - key: mimo-v2.6-pro-rl
+    name: MiMo-V2.6-Pro-RL
+    category: llm-current
+    tier: 3
+    license: MIT
+    tags: [文本, MoE, 旗舰, 1T总参/42B激活, 2026]
+    about: >
+      小米 2026-09 的 MiMo-V2.6-Pro-RL（约 1.02T 总参 / 42B 激活，MIT），10 月开源榜前列的国产旗舰。
+    sources:
+      - id: original
+        site: hf
+        repo: XiaomiMiMo/MiMo-V2.6-Pro-RL
+        role: 原版权重（母本）
+        presets: [original]
+        approx_gb: 534.1
+
+  - key: mimo-v2.6-flash-rl
+    name: MiMo-V2.6-Flash-RL
+    category: llm-current
+    tier: 3
+    license: MIT
+    tags: [文本, MoE, 2026]
+    about: >
+      MiMo-V2.6 系列的 Flash 轻量版（2026-09，仓库 166GB），性价比路线，全量档收录。
+    sources:
+      - id: original
+        site: hf
+        repo: XiaomiMiMo/MiMo-V2.6-Flash-RL
+        role: 原版权重（母本）
+        presets: [original]
+        approx_gb: 165.6
+
+  - key: mistral-large-4
+    name: Mistral-Large-4-1T-A52B
+    category: llm-current
+    tier: 3
+    license: 见仓库主页
+    tags: [文本, MoE, 旗舰, 1T总参/52B激活, 2026]
+    about: >
+      Mistral AI 2026-09 的 Mistral-Large-4，1T 总参 / 52B 激活 MoE，欧洲开源旗舰代表。
+    sources:
+      - id: original
+        site: hf
+        repo: mistralai/Mistral-Large-4-1T-A52B
+        role: 原版权重（母本）
+        presets: [original]
+        approx_gb: 987.8
+
+  # ===========================================================================
+  # 二、历史经典 LLM（里程碑，以后不好找）
+  # ===========================================================================
+
+  - key: gpt2
+    name: GPT-2
+    category: llm-classic
+    tier: 1
+    license: MIT
+    tags: [文本, 2019, 里程碑, 124M-1.5B]
+    about: >
+      OpenAI 2019 的 GPT-2，自回归语言模型的开山之作，现代 LLM 的起点；只下 safetensors 与配置（约 0.55G）。
+    sources:
+      - id: original
+        site: hf
+        repo: openai-community/gpt2
+        role: 原版权重 + 配置/分词器
+        presets: [original]
+        approx_gb: 0.55
+
+  - key: bert-base-uncased
+    name: BERT-base-uncased
+    category: llm-classic
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 2018, 里程碑, 110M]
+    about: >
+      Google 2018 的 BERT-base（110M），双向 Transformer 预训练范式的奠基者，检索/分类/嵌入模型的共同祖先。
+    sources:
+      - id: original
+        site: hf
+        repo: google-bert/bert-base-uncased
+        role: 原版权重 + 配置/分词器
+        presets: [original]
+        approx_gb: 0.44
+
+  - key: t5-base
+    name: T5-base
+    category: llm-classic
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 2019, 里程碑, 220M]
+    about: >
+      Google 2019 的 T5-base（220M），Text-to-Text 统一框架的代表作，此后无数 Encoder-Decoder 模型的母版。
+    sources:
+      - id: original
+        site: hf
+        repo: google-t5/t5-base
+        role: 原版权重 + 配置/分词器
+        presets: [original]
+        approx_gb: 0.89
+
+  - key: chatglm-6b
+    name: ChatGLM-6B
+    category: llm-classic
+    tier: 1
+    license: 见仓库主页
+    tags: [文本, 中文, 2023, 6B]
+    about: >
+      清华智谱 2023 的 ChatGLM-6B，中文开源对话模型的普及之作（仓库为 .bin 权重，已单独放行）。
+    sources:
+      - id: original
+        site: hf
+        repo: zai-org/chatglm-6b
+        role: 原版 .bin 权重 + 分词器/代码
+        presets: [original]
+        include: ["*.bin", "ice_text.model"]
+        approx_gb: 12.5
+
+  - key: qwen3-0.6b
+    name: Qwen3-0.6B
+    category: llm-classic
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 2025, 0.6B, 端侧]
+    about: >
+      Qwen3 系列最小号（0.6B），端侧推理与教学实验神器，2025 年下载量最高的开源小模型之一。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3-0.6B
+        role: 原版 BF16 权重
+        presets: [original]
+        approx_gb: 1.4
+
+  - key: qwen3-4b-instruct-2507
+    name: Qwen3-4B-Instruct-2507
+    category: llm-classic
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 2025, 4B]
+    about: >
+      Qwen3-4B 的 2025-07 非思考模式指令版，小尺寸高性价比，2025 年下半年下载量最高的 Qwen3 型号之一。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3-4B-Instruct-2507
+        role: 原版 BF16 权重
+        presets: [original]
+        approx_gb: 7.5
+
+  - key: qwen3-8b
+    name: Qwen3-8B
+    category: llm-classic
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 2025, 8B]
+    about: >
+      Qwen3 8B 稠密模型（2025-04），混合思考模式，中文与代码表现优秀，是 2025 年的主流本地部署尺寸。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3-8B
+        role: 原版 BF16 权重
+        presets: [original]
+        approx_gb: 15.3
+
+  - key: qwen3-30b-a3b
+    name: Qwen3-30B-A3B
+    category: llm-classic
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, MoE, 2025, 30B总参/3B激活]
+    about: >
+      Qwen3-30B-A3B，30B 总参 / 3B 激活 MoE，激活量小速度快，是 2025 年开源 MoE 普及的代表作。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3-30B-A3B
+        role: 原版 BF16 权重
+        presets: [original]
+        approx_gb: 56.9
+
+  - key: qwen2.5-7b-instruct
+    name: Qwen2.5-7B-Instruct
+    category: llm-classic
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 2024, 7B]
+    about: >
+      Qwen2.5-7B-Instruct（2024-09），上一代中文开源主力，微调生态与工具链适配极广。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen2.5-7B-Instruct
+        role: 原版 BF16 权重
+        presets: [original]
+        approx_gb: 14.2
+
+  - key: mistral-7b-v0.1
+    name: Mistral-7B-v0.1
+    category: llm-classic
+    tier: 1
+    license: Apache-2.0
+    tags: [文本, 2023, 7B]
+    about: >
+      Mistral AI 2023-09 的 Mistral-7B-v0.1，Apache-2.0 开放 7B 的里程碑，曾被大量模型作为基座。
+    sources:
+      - id: original
+        site: hf
+        repo: mistralai/Mistral-7B-v0.1
+        role: 原版 BF16 权重
+        presets: [original]
+        approx_gb: 13.5
+
+  - key: llama-2-7b-chat
+    name: Llama-2-7B-Chat
+    category: llm-classic
+    tier: 1
+    license: Llama Community License
+    tags: [文本, 2023, 7B, 里程碑]
+    about: >
+      Meta 2023-07 Llama-2-7B-Chat，开源对话模型的转折点；HF 官方仓需授权，这里收 TheBloke 社区 GGUF（Q8_0 + Q4_K_M）。
+    sources:
+      - id: gguf
+        site: hf
+        repo: TheBloke/Llama-2-7b-Chat-GGUF
+        role: 社区 GGUF 量化 Q8_0 / Q4_K_M
+        match: '^llama-2-7b-chat\.(Q8_0|Q4_K_M)\.gguf$'
+        approx_gb: 10.5
+
+  - key: llama-3.1-8b-instruct
+    name: Llama-3.1-8B-Instruct
+    category: llm-classic
+    tier: 1
+    license: Llama Community License
+    tags: [文本, 2024, 8B]
+    about: >
+      Meta 2024-07 Llama-3.1-8B-Instruct，128K 上下文，生态最广的 8B 开源模型之一；
+      原版需授权，改为"魔搭镜像原版 + unsloth GGUF（UD-Q8_K_XL / Q4_K_M）"。
+    sources:
+      - id: gguf
+        site: hf
+        repo: unsloth/Llama-3.1-8B-Instruct-GGUF
+        role: GGUF 量化 UD-Q8_K_XL / Q4_K_M
+        match: '^Llama-3\.1-8B-Instruct-(UD-Q8_K_XL|Q4_K_M)\.gguf$'
+        approx_gb: 14.4
+      - id: original
+        site: modelscope
+        repo: AI-ModelScope/Llama-3.1-8B-Instruct
+        role: 原版 BF16（魔搭镜像）
+        presets: [original]
+        approx_gb: 16.1
+
+  - key: qwen2.5-72b-instruct
+    name: Qwen2.5-72B-Instruct
+    category: llm-classic
+    tier: 2
+    license: Apache-2.0
+    tags: [文本, 2024, 72B]
+    about: >
+      Qwen2.5-72B-Instruct（2024-09），2024 年中文开源天花板之一，Llama-3.3-70B 的直接对手。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen2.5-72B-Instruct
+        role: 原版 BF16 权重
+        presets: [original]
+        approx_gb: 135.4
+
+  - key: mixtral-8x7b-instruct
+    name: Mixtral-8x7B-Instruct-v0.1
+    category: llm-classic
+    tier: 2
+    license: Apache-2.0
+    tags: [文本, MoE, 2023, 47B总参]
+    about: >
+      Mistral AI 2023-12 的 Mixtral-8x7B-Instruct-v0.1，首个广泛流行的开源 MoE（8×7B），MoE 浪潮的起点。
+    sources:
+      - id: original
+        site: hf
+        repo: mistralai/Mixtral-8x7B-Instruct-v0.1
+        role: 原版权重（safetensors，约 87G）
+        presets: [original]
+        approx_gb: 87.0
+
+  - key: llama-3.3-70b-instruct
+    name: Llama-3.3-70B-Instruct
+    category: llm-classic
+    tier: 2
+    license: Llama Community License
+    tags: [文本, 2024, 70B]
+    about: >
+      Meta 2024-12 Llama-3.3-70B-Instruct（70B 稠密）；原版需授权，改为"魔搭镜像原版 + unsloth GGUF（Q4_K_M / Q8_0）"。
+    sources:
+      - id: gguf
+        site: hf
+        repo: unsloth/Llama-3.3-70B-Instruct-GGUF
+        role: GGUF 量化 Q4_K_M / Q8_0
+        match: '^Llama-3\.3-70B-Instruct-Q4_K_M\.gguf$|^Llama-3\.3-70B-Instruct-Q8_0/'
+        approx_gb: 109.4
+      - id: original
+        site: modelscope
+        repo: LLM-Research/Llama-3.3-70B-Instruct
+        role: 原版 BF16（魔搭镜像，约 131G）
+        presets: [original]
+        approx_gb: 131.0
+
+  - key: deepseek-r1
+    name: DeepSeek-R1
+    category: llm-classic
+    tier: 2
+    license: MIT
+    tags: [文本, MoE, 推理, 2025, 671B总参/37B激活]
+    about: >
+      DeepSeek 2025-01 的 DeepSeek-R1（671B MoE / 37B 激活，原生 FP8），开源推理模型分水岭，
+      全球影响力最大的一次中国开源发布。
+    sources:
+      - id: original
+        site: hf
+        repo: deepseek-ai/DeepSeek-R1
+        role: 原版 FP8 权重（母本）
+        presets: [original]
+        approx_gb: 641.3
+
+  - key: deepseek-v3
+    name: DeepSeek-V3
+    category: llm-classic
+    tier: 3
+    license: MIT
+    tags: [文本, MoE, 2024, 671B总参/37B激活]
+    about: >
+      DeepSeek 2024-12 的 DeepSeek-V3（671B / 37B，MIT），MLA + 无辅助损失负载均衡 MoE 架构的代表作。
+    sources:
+      - id: original
+        site: hf
+        repo: deepseek-ai/DeepSeek-V3
+        role: 原版 FP8 权重（母本）
+        presets: [original]
+        approx_gb: 641.3
+
+  - key: llama-4-scout
+    name: Llama-4-Scout-17B-16E-Instruct
+    category: llm-classic
+    tier: 3
+    license: Llama Community License
+    tags: [文本, 多模态, MoE, 2025]
+    about: >
+      Meta 2025-04 Llama-4-Scout（17B 激活 / 16 专家 MoE，多模态输入）；HF 官方仓需授权，走魔搭镜像。
+    sources:
+      - id: original
+        site: modelscope
+        repo: LLM-Research/Llama-4-Scout-17B-16E-Instruct
+        role: 原版权重（魔搭镜像）
+        presets: [original]
+        approx_gb: 218.0
+
+  - key: bloom
+    name: BLOOM-176B
+    category: llm-classic
+    tier: 3
+    license: BigScience RAIL
+    tags: [文本, 2022, 176B, 里程碑]
+    about: >
+      BigScience 2022 的 BLOOM 176B，最早的多语言开源百亿级大模型之一，历史意义大于实用价值，仅全量档收录。
+    sources:
+      - id: original
+        site: hf
+        repo: bigscience/bloom
+        role: 原版权重（safetensors）
+        presets: [original]
+        approx_gb: 352.0
+
+  # ===========================================================================
+  # 三、图像生成
+  # ===========================================================================
+
+  - key: sd15
+    name: Stable Diffusion 1.5
+    category: image
+    tier: 1
+    license: CreativeML OpenRAIL-M
+    tags: [图像, 文生图, 2022, 经典]
+    about: >
+      Stability AI / Runway 2022 的 Stable Diffusion 1.5，开源文生图的开山之作，几乎所有早期模型、LoRA、插件生态的根。
+    sources:
+      - id: original
+        site: hf
+        repo: stable-diffusion-v1-5/stable-diffusion-v1-5
+        role: 单文件 checkpoint（ComfyUI/WebUI 直接可用）+ 配置
+        include: ["v1-5-pruned-emaonly.safetensors", "*.json"]
+        approx_gb: 4.2
+
+  - key: sdxl-base-1.0
+    name: Stable Diffusion XL Base 1.0
+    category: image
+    tier: 1
+    license: CreativeML OpenRAIL++-M
+    tags: [图像, 文生图, 2023, 经典]
+    about: >
+      Stability AI 2023-07 的 SDXL 1.0 基础模型，1024px 一代经典，大量社区微调、ControlNet、LoRA 的底座。
+    sources:
+      - id: original
+        site: hf
+        repo: stabilityai/stable-diffusion-xl-base-1.0
+        role: 单文件 checkpoint + 配置
+        include: ["sd_xl_base_1.0.safetensors", "*.json"]
+        approx_gb: 7.5
+
+  - key: flux1-dev
+    name: FLUX.1-dev
+    category: image
+    tier: 1
+    license: FLUX.1-dev Non-Commercial License
+    tags: [图像, 文生图, 2024, 12B, 经典]
+    about: >
+      Black Forest Labs 2024-08 的 FLUX.1-dev（12B 整流流 Transformer），2024-2025 年开源图像质量标杆、点赞长期第一；
+      HF 官方仓受限，使用魔搭镜像整仓下载（约 54G，含单文件与 Diffusers 两种形态）。
+    sources:
+      - id: original
+        site: modelscope
+        repo: black-forest-labs/FLUX.1-dev
+        role: 魔搭镜像整仓（含 diffusers 组件与单文件）
+        approx_gb: 53.9
+
+  - key: qwen-image-2.1
+    name: Qwen-Image-2.1
+    category: image
+    tier: 1
+    license: Apache-2.0
+    tags: [图像, 文生图, 2026, 中文]
+    about: >
+      阿里 Qwen 2026-09 的 Qwen-Image-2.1，2026 年最强开源中文文生图模型之一（点赞数与下载量均居前列）。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen-Image-2.1
+        role: 原版权重（Diffusers 布局，safetensors）
+        presets: [original]
+        approx_gb: 30.9
+
+  - key: z-image-turbo
+    name: Z-Image-Turbo
+    category: image
+    tier: 1
+    license: 见仓库主页
+    tags: [图像, 文生图, 2025, 6B级, 快速]
+    about: >
+      阿里通义 2025-11 的 Z-Image-Turbo（6B 级），几步出图、画质与速度兼备，2025 年底的爆款开源文生图模型。
+    sources:
+      - id: original
+        site: hf
+        repo: Tongyi-MAI/Z-Image-Turbo
+        role: 原版权重（Diffusers 布局，safetensors）
+        presets: [original]
+        approx_gb: 30.6
+
+  - key: sd3-medium
+    name: Stable Diffusion 3 Medium
+    category: image
+    tier: 2
+    license: Stability Community License
+    tags: [图像, 文生图, 2024, 2B]
+    about: >
+      Stability AI 2024-06 的 Stable Diffusion 3 Medium（2B MMDiT），SD3 家族开源代表；HF 受限，走魔搭镜像整仓。
+    sources:
+      - id: original
+        site: modelscope
+        repo: stabilityai/stable-diffusion-3-medium
+        role: 魔搭镜像整仓
+        approx_gb: 49.7
+
+  - key: flux1-schnell
+    name: FLUX.1-schnell
+    category: image
+    tier: 2
+    license: Apache-2.0
+    tags: [图像, 文生图, 2024, 12B, 4步]
+    about: >
+      FLUX.1 的 Apache-2.0 快速版（4 步出图、可商用），HF 受限，走魔搭镜像整仓（约 54G）。
+    sources:
+      - id: original
+        site: modelscope
+        repo: black-forest-labs/FLUX.1-schnell
+        role: 魔搭镜像整仓
+        approx_gb: 53.9
+
+  - key: flux2-klein-9b
+    name: FLUX.2-klein-9B
+    category: image
+    tier: 2
+    license: 见仓库主页
+    tags: [图像, 文生图, 2026, 9B, 开源]
+    about: >
+      FLUX.2-klein-9B（2026-01），FLUX.2 家族开源的蒸馏加速版本，HF 受限，走魔搭镜像整仓。
+    sources:
+      - id: original
+        site: modelscope
+        repo: black-forest-labs/FLUX.2-klein-9B
+        role: 魔搭镜像整仓
+        approx_gb: 49.3
+
+  - key: qwen-image
+    name: Qwen-Image
+    category: image
+    tier: 2
+    license: Apache-2.0
+    tags: [图像, 文生图, 2025, 20B, 中文]
+    about: >
+      Qwen 2025-08 的 Qwen-Image（20B MMDiT），中文文字渲染与复杂排版能力突出的开源图像模型。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen-Image
+        role: 原版权重（Diffusers 布局，safetensors）
+        presets: [original]
+        approx_gb: 53.7
+
+  - key: qwen-image-edit
+    name: Qwen-Image-Edit
+    category: image
+    tier: 3
+    license: Apache-2.0
+    tags: [图像, 图像编辑, 2025, 20B]
+    about: >
+      Qwen 2025-08 的指令式图像编辑模型（Qwen-Image 的编辑分支），开源改图代表。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen-Image-Edit
+        role: 原版权重（Diffusers 布局，safetensors）
+        presets: [original]
+        approx_gb: 53.8
+
+  - key: flux2-dev
+    name: FLUX.2-dev
+    category: image
+    tier: 3
+    license: FLUX.2-dev Non-Commercial License
+    tags: [图像, 文生图, 2025, 32B]
+    about: >
+      Black Forest Labs 2025-11 的 FLUX.2-dev（32B），FLUX 第二代旗舰开放权重（非商用许可）；HF 受限，走魔搭镜像整仓。
+    sources:
+      - id: original
+        site: modelscope
+        repo: black-forest-labs/FLUX.2-dev
+        role: 魔搭镜像整仓
+        approx_gb: 165.4
+
+  # ===========================================================================
+  # 四、视频生成
+  # ===========================================================================
+
+  - key: wan2.2-ti2v-5b
+    name: Wan2.2-TI2V-5B
+    category: video
+    tier: 1
+    license: Apache-2.0
+    tags: [视频, 文生视频, 图生视频, 2025, 5B]
+    about: >
+      阿里 Wan 2025-07 的 Wan2.2-TI2V-5B，5B 文/图生视频统一模型，消费级显卡可玩，2025 年最流行的开源视频生成模型之一。
+    sources:
+      - id: original
+        site: hf
+        repo: Wan-AI/Wan2.2-TI2V-5B
+        role: 原版权重 + 配置（含 .pth 文本编码器/VAE）
+        presets: [original]
+        include: ["*.pth", "*.pt"]
+        approx_gb: 31.9
+
+  - key: wan2.2-i2v-a14b
+    name: Wan2.2-I2V-A14B
+    category: video
+    tier: 2
+    license: Apache-2.0
+    tags: [视频, 图生视频, 2025, MoE, 14B级]
+    about: >
+      阿里 Wan2.2 图生视频 A14B（双专家 MoE），高质量开源视频生成主力模型。
+    sources:
+      - id: original
+        site: hf
+        repo: Wan-AI/Wan2.2-I2V-A14B
+        role: 原版权重 + 配置（含 .pth 组件）
+        presets: [original]
+        include: ["*.pth", "*.pt"]
+        approx_gb: 117.5
+
+  - key: wan2.2-t2v-a14b
+    name: Wan2.2-T2V-A14B
+    category: video
+    tier: 2
+    license: Apache-2.0
+    tags: [视频, 文生视频, 2025, MoE, 14B级]
+    about: >
+      阿里 Wan2.2 文生视频 A14B（双专家 MoE），开源文生视频的高质量代表。
+    sources:
+      - id: original
+        site: hf
+        repo: Wan-AI/Wan2.2-T2V-A14B
+        role: 原版权重 + 配置（含 .pth 组件）
+        presets: [original]
+        include: ["*.pth", "*.pt"]
+        approx_gb: 117.5
+
+  - key: hunyuanvideo
+    name: HunyuanVideo
+    category: video
+    tier: 2
+    license: Tencent Hunyuan Community License
+    tags: [视频, 文生视频, 2024, 13B]
+    about: >
+      腾讯 2024-12 的 HunyuanVideo，13B 开源文生视频模型，国产视频生成模型的里程碑。
+    sources:
+      - id: original
+        site: hf
+        repo: tencent/HunyuanVideo
+        role: 原版 .pt 权重 + 配置
+        include: ["*.pt", "*.json", "*.txt", "*.yaml", "*.model"]
+        approx_gb: 37.1
+
+  - key: ltx-2.5
+    name: LTX-2.5
+    category: video
+    tier: 2
+    license: 见仓库主页
+    tags: [视频, 音画同步, 2026, DiT]
+    about: >
+      Lightricks 2026-07 的 LTX-2.5，音画同步的 DiT 视频模型，2026 年点赞最高的视频模型之一；HF 受限，走魔搭镜像整仓。
+    sources:
+      - id: original
+        site: modelscope
+        repo: Lightricks/LTX-2.5
+        role: 魔搭镜像整仓
+        approx_gb: 187.1
+
+  - key: minimax-h3
+    name: MiniMax-H3
+    category: video
+    tier: 3
+    license: 见仓库主页
+    tags: [视频, 文生视频, 图生视频, 2026, 旗舰]
+    about: >
+      MiniMax 2026-07 的 MiniMax-H3，图/文生视频旗舰开放权重（仓库约 464GB），2026 年最热开源视频模型。
+    sources:
+      - id: original
+        site: hf
+        repo: MiniMaxAI/MiniMax-H3
+        role: 原版权重（母本）
+        presets: [original]
+        approx_gb: 464.2
+
+  # ===========================================================================
+  # 五、语音与音乐
+  # ===========================================================================
+
+  - key: whisper-large-v3
+    name: Whisper large-v3
+    category: audio
+    tier: 1
+    license: MIT
+    tags: [语音, ASR, 2023, 1.55B]
+    about: >
+      OpenAI 2023-11 的 Whisper large-v3，多语种语音识别的开源事实标准（只取 model.safetensors 与配置，约 3.5G）。
+    sources:
+      - id: original
+        site: hf
+        repo: openai/whisper-large-v3
+        role: 原版 model.safetensors + 配置/分词器
+        include: ["model.safetensors", "*.json", "*.txt"]
+        approx_gb: 2.9
+
+  - key: whisper-large-v3-turbo
+    name: Whisper large-v3-turbo
+    category: audio
+    tier: 1
+    license: MIT
+    tags: [语音, ASR, 2024, 809M]
+    about: >
+      Whisper large-v3 的 2024-10 蒸馏加速版（809M），约 4 倍速、精度几乎不降，本地转写首选。
+    sources:
+      - id: original
+        site: hf
+        repo: openai/whisper-large-v3-turbo
+        role: 原版权重 + 配置/分词器
+        presets: [original]
+        approx_gb: 1.5
+
+  - key: kokoro-82m
+    name: Kokoro-82M
+    category: audio
+    tier: 1
+    license: Apache-2.0
+    tags: [语音, TTS, 2024, 82M]
+    about: >
+      hexgrad 2024-12 的 Kokoro-82M，82M 参数的顶级开源语音合成模型，点赞 7500+，轻量且自然。
+    sources:
+      - id: original
+        site: hf
+        repo: hexgrad/Kokoro-82M
+        role: 原版 kokoro-v1_0.pth + 配置 + voices 音色
+        include: ["*.json", "kokoro-v1_0.pth", "voices/*"]
+        approx_gb: 0.34
+
+  - key: voxcpm2
+    name: VoxCPM2
+    category: audio
+    tier: 1
+    license: 见仓库主页
+    tags: [语音, TTS, 2026, 4.6G]
+    about: >
+      面壁智能 2026-04 的 VoxCPM2，端到端高质量开源语音合成模型（支持音色克隆），国产 TTS 新代表。
+    sources:
+      - id: original
+        site: hf
+        repo: openbmb/VoxCPM2
+        role: 原版权重（含 audiovae.pth）
+        presets: [original]
+        include: ["audiovae.pth"]
+        approx_gb: 4.62
+
+  - key: qwen3-tts-1.7b
+    name: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    category: audio
+    tier: 1
+    license: Apache-2.0
+    tags: [语音, TTS, 2026, 1.7B]
+    about: >
+      阿里 Qwen 2026-01 的 Qwen3-TTS 1.7B 音色定制版，高质量多语种语音合成，点赞与下载量居 2026 年 TTS 前列。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 4.21
+
+  - key: parakeet-tdt-0.6b-v3
+    name: parakeet-tdt-0.6b-v3
+    category: audio
+    tier: 1
+    license: 见仓库主页
+    tags: [语音, ASR, 2025, 0.6B]
+    about: >
+      NVIDIA 2025-08 的 Parakeet-TDT-0.6B-v3，英语为主的超快高精度语音识别模型，本地实时转写热门选择。
+    sources:
+      - id: original
+        site: hf
+        repo: nvidia/parakeet-tdt-0.6b-v3
+        role: 原版 .nemo 权重 + q8_0 GGUF + 配置
+        include: ["*.nemo", "*.gguf", "*.json", "*.txt"]
+        approx_gb: 3.0
+
+  - key: minimax-music3
+    name: MiniMax-Music3
+    category: audio
+    tier: 2
+    license: 见仓库主页
+    tags: [音乐, 音乐生成, 2026]
+    about: >
+      MiniMax 2026-08 的 MiniMax-Music3，开源音乐生成模型（仓库约 53G，含 .pth 组件与 safetensors）。
+    sources:
+      - id: original
+        site: hf
+        repo: MiniMaxAI/MiniMax-Music3
+        role: 原版权重 + 配置（含 .pth 组件）
+        presets: [original]
+        include: ["*.pth"]
+        approx_gb: 53.4
+
+  - key: stable-audio-open-1.0
+    name: Stable Audio Open 1.0
+    category: audio
+    tier: 2
+    license: Stability AI Community License
+    tags: [音乐, 音效生成, 2024, 经典]
+    about: >
+      Stability AI 2024-05 的 Stable Audio Open 1.0，开源音效/音乐生成经典；HF 受限，走魔搭镜像整仓。
+    sources:
+      - id: original
+        site: modelscope
+        repo: stabilityai/stable-audio-open-1.0
+        role: 魔搭镜像整仓
+        approx_gb: 14.6
+
+  - key: pyannote-diarization-3.1
+    name: pyannote speaker-diarization-3.1
+    category: audio
+    tier: 2
+    license: MIT
+    tags: [语音, 说话人分离, 2023, 经典]
+    about: >
+      pyannote 2023-11 的说话人分离流水线 3.1，会议/播客转写的标配组件；HF 受限，走魔搭镜像整仓。
+    sources:
+      - id: original
+        site: modelscope
+        repo: pyannote/speaker-diarization-3.1
+        role: 魔搭镜像整仓（配置 + 子模型引用）
+        approx_gb: 0.5
+
+  # ===========================================================================
+  # 六、向量与重排
+  # ===========================================================================
+
+  - key: all-minilm-l6-v2
+    name: all-MiniLM-L6-v2
+    category: embedding
+    tier: 1
+    license: Apache-2.0
+    tags: [向量, 嵌入, 2022, 22M, 经典]
+    about: >
+      Sentence-Transformers 2022 的 all-MiniLM-L6-v2，历史下载量最高的嵌入模型（1.4 亿+），RAG 与相似度检索的基线。
+    sources:
+      - id: original
+        site: hf
+        repo: sentence-transformers/all-MiniLM-L6-v2
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 0.09
+
+  - key: bge-m3
+    name: BGE-M3
+    category: embedding
+    tier: 1
+    license: MIT
+    tags: [向量, 嵌入, 2024, 多语言, 8192上下文]
+    about: >
+      BAAI 2024 的 BGE-M3，多语言、多粒度（稠密/稀疏/多向量）、8192 长度的经典检索嵌入模型（权重为 pytorch_model.bin）。
+    sources:
+      - id: original
+        site: hf
+        repo: BAAI/bge-m3
+        role: 原版权重（pytorch_model.bin）+ 配置
+        presets: [original]
+        include: ["pytorch_model.bin", "colbert_linear.pt"]
+        approx_gb: 2.3
+
+  - key: bge-reranker-v2-m3
+    name: BGE-reranker-v2-m3
+    category: embedding
+    tier: 1
+    license: MIT
+    tags: [向量, 重排, 2024, 多语言]
+    about: >
+      BAAI 2024 的 BGE 重排模型 v2-m3，RAG 二阶段排序的经典选择，与 bge-m3 配套。
+    sources:
+      - id: original
+        site: hf
+        repo: BAAI/bge-reranker-v2-m3
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 2.2
+
+  - key: embeddinggemma-2
+    name: EmbeddingGemma-2
+    category: embedding
+    tier: 1
+    license: Gemma Terms of Use
+    tags: [向量, 嵌入, 2026]
+    about: >
+      Google 2026-09 的 EmbeddingGemma-2，新一代开源多语言文本嵌入模型，2026 年最受关注的嵌入模型。
+    sources:
+      - id: original
+        site: hf
+        repo: google/embeddinggemma-2
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 1.4
+
+  - key: embeddinggemma-300m
+    name: EmbeddingGemma-300m
+    category: embedding
+    tier: 2
+    license: Gemma Terms of Use
+    tags: [向量, 嵌入, 2025, 300M]
+    about: >
+      Google 2025-07 的 EmbeddingGemma-300m 初代，端侧嵌入经典模型；HF 受限，走魔搭镜像整仓。
+    sources:
+      - id: original
+        site: modelscope
+        repo: google/embeddinggemma-300m
+        role: 魔搭镜像整仓
+        approx_gb: 1.2
+
+  # ===========================================================================
+  # 七、视觉、OCR 与多模态小模型
+  # ===========================================================================
+
+  - key: clip-vit-large-patch14
+    name: CLIP ViT-L/14
+    category: vision
+    tier: 1
+    license: MIT
+    tags: [视觉, 图文对比, 2022, 经典]
+    about: >
+      OpenAI 2022 的 CLIP ViT-L/14，图文对比学习里程碑，跨模态检索、生成评测与诸多扩散模型的文本编码器基座。
+    sources:
+      - id: original
+        site: hf
+        repo: openai/clip-vit-large-patch14
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 1.6
+
+  - key: florence-2-base
+    name: Florence-2-base
+    category: vision
+    tier: 1
+    license: MIT
+    tags: [视觉, 统一视觉模型, 2024, 0.23B]
+    about: >
+      Microsoft 2024 的 Florence-2-base，统一视觉基础模型（检测/分割/OCR/描述），HF 下载量最大的视觉模型之一。
+    sources:
+      - id: original
+        site: hf
+        repo: microsoft/Florence-2-base
+        role: 原版权重（pytorch_model.bin）+ 配置/代码
+        presets: [original]
+        include: ["pytorch_model.bin"]
+        approx_gb: 0.9
+
+  - key: deepseek-ocr
+    name: DeepSeek-OCR
+    category: vision
+    tier: 1
+    license: MIT
+    tags: [OCR, 文档理解, 2025, 3B级]
+    about: >
+      DeepSeek 2025-10 的 DeepSeek-OCR，以"视觉 token 压缩"做文档 OCR 的代表作，2025 年现象级研究模型。
+    sources:
+      - id: original
+        site: hf
+        repo: deepseek-ai/DeepSeek-OCR
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 6.2
+
+  - key: glm-ocr
+    name: GLM-OCR
+    category: vision
+    tier: 1
+    license: 见仓库主页
+    tags: [OCR, 文档解析, 2026]
+    about: >
+      智谱 2026-01 的 GLM-OCR，轻量高精度开源 OCR/文档解析模型（约 2.5G）。
+    sources:
+      - id: original
+        site: hf
+        repo: zai-org/GLM-OCR
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 2.5
+
+  - key: unlimited-ocr
+    name: Unlimited-OCR
+    category: vision
+    tier: 1
+    license: 见仓库主页
+    tags: [OCR, 长文档, 2026]
+    about: >
+      百度 2026-06 的 Unlimited-OCR，长文档/整页 OCR 新秀，2026 年热度与下载量都很高（约 12.5G）。
+    sources:
+      - id: original
+        site: hf
+        repo: baidu/Unlimited-OCR
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 12.5
+
+  - key: qwen3-vl-8b-instruct
+    name: Qwen3-VL-8B-Instruct
+    category: vision
+    tier: 1
+    license: Apache-2.0
+    tags: [多模态, 视觉理解, OCR, GUI, 2025, 8B]
+    about: >
+      Qwen 2025-10 的 Qwen3-VL-8B-Instruct，强视觉理解 / OCR / GUI 操作能力的开源多模态模型。
+    sources:
+      - id: original
+        site: hf
+        repo: Qwen/Qwen3-VL-8B-Instruct
+        role: 原版 BF16 权重 + 配置
+        presets: [original]
+        approx_gb: 16.3
+
+  - key: sam3
+    name: SAM 3
+    category: vision
+    tier: 2
+    license: SAM License
+    tags: [视觉, 分割一切, 2025, 可提示分割]
+    about: >
+      Meta 2025-11 的 SAM 3，"可提示分割一切"（文本/点/框提示）的新一代分割基础模型；HF 受限，走魔搭镜像整仓。
+    sources:
+      - id: original
+        site: modelscope
+        repo: facebook/sam3
+        role: 魔搭镜像整仓
+        approx_gb: 6.4
+
+  - key: minicpm-v-4.7-35b-a3b
+    name: MiniCPM-V-4.7-35B-A3B
+    category: vision
+    tier: 2
+    license: 见仓库主页
+    tags: [多模态, 端侧, MoE, 2026, 35B总参/3B激活]
+    about: >
+      面壁智能 2026-10 的 MiniCPM-V 4.7（35B 总参 / 3B 激活稀疏 MoE），端侧多模态旗舰。
+    sources:
+      - id: original
+        site: hf
+        repo: openbmb/MiniCPM-V-4.7-35B-A3B
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 65.6
+
+  - key: minicpm5-2b
+    name: MiniCPM5-2B
+    category: vision
+    tier: 1
+    license: 见仓库主页
+    tags: [端侧, 小模型, 2026, 2B]
+    about: >
+      面壁智能 2026-09 的 MiniCPM5-2B，小体积端侧语言/多模态模型。
+    sources:
+      - id: original
+        site: hf
+        repo: openbmb/MiniCPM5-2B
+        role: 原版权重 + 配置
+        presets: [original]
+        approx_gb: 4.7
