@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -240,9 +241,31 @@ def classify_hf_error(e: Exception) -> str:
     return "transient"
 
 
-def hf_resolve(repo: str, revision, source: dict, presets: dict) -> dict:
+def _call_with_timeout(fn, timeout: float, *args, **kwargs):
+    """在守护线程里跑 fn，超过 timeout 秒不返回就抛 TimeoutError。
+    huggingface_hub 的 HTTP 连接在经过卡死的代理节点时可能长时间无响应（既不成功也不报错），
+    不能让整个 sync 一直停在"准备中…"；超时后由上层重试或记为失败并继续下一个来源。"""
+    box: dict = {}
+
+    def _run():
+        try:
+            box["value"] = fn(*args, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 - 原样回传给调用方
+            box["error"] = exc
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        raise TimeoutError(f"等待 {fn.__name__} 超时（{int(timeout)}s 无响应，可能是代理节点卡死或上游不可达）")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def hf_resolve(repo: str, revision, source: dict, presets: dict, timeout: float = 45.0) -> dict:
     api, _ = hf_modules()
-    info = api.model_info(repo, revision=revision, files_metadata=True)
+    info = _call_with_timeout(api.model_info, timeout, repo, revision=revision, files_metadata=True)
     files = []
     for s in info.siblings:
         lfs = getattr(s, "lfs", None)
@@ -404,9 +427,16 @@ def find_aria2(cfg: dict):
 
 def _win_hidden():
     """Windows 下不给子进程新建控制台窗口（否则 detached 的 sync 拉起的 aria2c 会弹黑框）。
-    stdout/stderr 仍照常继承父进程句柄，日志照旧进 sync 日志、监控台照旧解析。"""
+    注意：带 CREATE_NO_WINDOW 时，子进程只靠"隐式继承"父进程标准输出会失效（实测输出写入丢失：
+    日志里看不到 aria2 进度摘要、监控台速度为 0、看门狗还会误判"日志 240 秒无更新"而反复重启），
+    所以这里把 stdout/stderr/stdin 显式传下去；日志照旧进 sync 日志、监控台照旧解析。"""
     if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+        return {
+            "creationflags": subprocess.CREATE_NO_WINDOW,
+            "stdout": sys.stdout if sys.stdout is not None else subprocess.DEVNULL,
+            "stderr": sys.stderr if sys.stderr is not None else subprocess.DEVNULL,
+            "stdin": subprocess.DEVNULL,
+        }
     return {}
 
 
