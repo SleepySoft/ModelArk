@@ -21,7 +21,7 @@ Adding a model, bumping a version or switching a quantization level is a one-fil
 ## Features
 
 - **Single source of truth** — `catalog.yaml` holds both the human-readable index (description, license, upstream repo, source role, tags) and the machine rules (presets, include globs, regex matches, size estimates, tiers).
-- **Tiered curation** — every entry has a tier (`1` lean, `2` recommended, `3` everything); `sync --tier N` collects tiers ≤ N. Filter further by category or explicit keys.
+- **Tiered curation** — every entry has a tier (`1` lean, `2` recommended, `3` everything, `4` abliterated); `sync --tier N` collects tiers ≤ N. Filter further by category or explicit keys. Tier 4 is a separate special-purpose tier (abliterated / uncensored models) and is only touched by an explicit `--tier 4` or `--category uncensored`.
 - **Multiple quantization levels, within limits** — keep the original weights (BF16 / FP8) plus reasonable GGUF levels (Q8_0 / Q6_K / Q4_K_M). Extreme 1–3 bit quants are excluded by design.
 - **Resumable downloads** — Hugging Face sources go through `aria2c` (`-x 16 -s 16 -j 4`) with `.aria2` control files. ModelScope sources use a chunked downloader instead: each file is split into 256 MiB ranges, fetched by short-lived `curl` connections (6 in parallel) and assembled once every part is in — ModelScope's CDN throttles a connection to a trickle after a few hundred MB, so fresh short connections stay fast; parts live in `.chunks/` and are reused after an interruption. ModelScope files are fetched straight from the domestic CDN and never use the configured proxy; fallbacks are `huggingface_hub.snapshot_download` (HF) and the `modelscope download` CLI (ModelScope).
 - **Correct by construction** — partial files are never mistaken for complete ones; `_archive.json` is written only after every file is in place; a single-instance lock stops two syncs at once; after a restart the partially-downloaded shards are resumed *first*.
@@ -119,8 +119,8 @@ Top-level keys:
 |---|---|
 | `key` | Unique short name; also the local directory name (lowercase, hyphenated). |
 | `name` | Display name. |
-| `category` | Top-level folder: `llm-current`, `llm-classic`, `image`, `video`, `audio`, `embedding`, `vision`. |
-| `tier` | `1` lean / `2` recommended / `3` everything. |
+| `category` | Top-level folder: `llm-current`, `llm-classic`, `image`, `video`, `audio`, `embedding`, `vision`, `uncensored` (abliterated / uncensored, special purpose). |
+| `tier` | `1` lean / `2` recommended / `3` everything / `4` abliterated (special purpose, its own tier). |
 | `license` | License note (approximate; the upstream repository is authoritative). |
 | `tags` | Free-form tags for searching. |
 | `about` | What this is and why it is in the archive. |
@@ -193,6 +193,15 @@ For each important model, keep several levels — and stay away from extreme low
 
 MoE models get Q6/Q8 variants on top of a Q4 floor; the very largest models live in tier 3.
 
+## Abliterated / uncensored tier (`category: uncensored`, `tier: 4`)
+
+The archive keeps a separate tier for **abliterated / uncensored models**. "Abliteration" removes a model's safety alignment by orthogonalizing away its refusal direction in the weights (or by uncensored fine-tuning) — it is a modification of the weights, not a jailbreak prompt. It is useful for security research, red-team/blue-team work and adversarial exercises, and it can also produce harmful or disallowed content — **use it only in lawful, self-responsible settings**.
+
+- **Sources** — `huihui-ai`'s official Hugging Face repositories first (the most active publisher in this space), plus `OBLITERATUS` (a second, deeper abliteration route) and `cognitivecomputations/Dolphin 3.0` (the classic uncensored-fine-tune representative).
+- **Domestic mirrors** — on ModelScope, the official `huihui-ai` account has only 28 repositories and none of the abliterated line; community mirrors are few. The verified ones are used where they exist and noted inline in `catalog.yaml`: `alex191/Huihui-Qwen3.8-27B-Q4_K.gguf` (metadata and SHA-256 match the official HF Q4_K), `bartowski/cognitivecomputations_Dolphin3.0-Mistral-24B-GGUF` (full mirror) and `huihui-ai/MicroThinker-3B-Preview-v2` (the only abliterated-related repo under the official account). Everything else stays on Hugging Face.
+- **Quantization** — again only the regular Q8/Q6/Q4 levels (`Q8_0`/`UD-Q8_K_XL` + `Q6_K`/`Q4_K_M`/`UD-Q4_K_XL`); extreme IQ1/IQ2/Q2/Q3 quants are excluded. Multimodal GGUF sources ship with their `mmproj` file.
+- **How to fetch** — it is independent of tiers 1–3: `sync --tier 4 --category uncensored` fetches just this tier (or `--only <key>` for a single entry); a bare `sync --tier 4` follows the `tier ≤ N` rule and pulls tiers 1–3 as well.
+
 ## Gated repositories
 
 Repositories marked *gated* on Hugging Face (login / agreement required) are not bypassed. The default catalog instead uses:
@@ -248,7 +257,7 @@ python archive.py state disk --cut T2026-01                   # release the volu
 
 ## What is in the default catalog
 
-The bundled `catalog.yaml` is one person's curated collection — **80 entries, 94 sources**, in seven categories:
+The bundled `catalog.yaml` is one person's curated collection — **90 entries, 106 sources**, in eight categories:
 
 | Category | Content | Entries |
 |---|---|---:|
@@ -259,8 +268,9 @@ The bundled `catalog.yaml` is one person's curated collection — **80 entries, 
 | `audio` | Whisper v3/turbo, Kokoro, VoxCPM2, Qwen3-TTS, Parakeet, MiniMax-Music3, Stable Audio Open, pyannote | 9 |
 | `embedding` | all-MiniLM-L6-v2, BGE-M3, BGE-reranker-v2-m3, EmbeddingGemma | 5 |
 | `vision` | CLIP, Florence-2, DeepSeek-OCR, GLM-OCR, Unlimited-OCR, Qwen3-VL, SAM3, MiniCPM | 9 |
+| `uncensored` | abliterated / uncensored (tier 4): huihui-ai's Qwen3.8/3.5-27B, Qwen4-35B-A3B, Gemma-4-26B-A4B, gpt-oss-20b, Qwen3-VL-8B, Qwen3-8B v2; OBLITERATUS's Qwen3.8-27B-OBLITERATED; Dolphin 3.0 Mistral 24B; MicroThinker-3B | 10 |
 
-Tiers (estimated, excluding optional sources): **tier 1 ≈ 1.3 TB · tier 2 ≈ 5.7 TB · tier 3 ≈ 13.7 TB**.
+Tiers (estimated, excluding optional sources): **tier 1 ≈ 1.3 TB · tier 2 ≈ 5.7 TB · tier 3 ≈ 13.7 TB**; plus the separate **abliterated tier (tier 4) ≈ 0.46 TB** (10 entries / 12 sources).
 
 > The catalog is just YAML — replace it with your own list. Field documentation is in the header comments of `catalog.yaml`.
 

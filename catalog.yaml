@@ -9,8 +9,9 @@
 # 字段说明（models 列表里的每一项）：
 #   key          条目的唯一短名，同时是本地目录名（小写、连字符）
 #   name         展示名称
-#   category     分类 = 本地一级目录：llm-current / llm-classic / image / video / audio / embedding / vision
-#   tier         档位：1=精简  2=推荐  3=全量（sync --tier N 收 N 及以下）
+#   category     分类 = 本地一级目录：llm-current / llm-classic / image / video / audio / embedding / vision / uncensored
+#   tier         档位：1=精简  2=推荐  3=全量  4=破甲档（sync --tier N 收 N 及以下；
+#                破甲档是特殊用途分类，想只收它请用 sync --tier 4 --category uncensored）
 #   tags         标签（便于检索）
 #   license      许可（粗略记录，以上游仓库为准）
 #   about        这是什么、为什么值得收进档案馆
@@ -1470,3 +1471,212 @@ models:
         role: 原版权重 + 配置
         presets: [original]
         approx_gb: 4.7
+
+  # ===========================================================================
+  # 八、破甲 / 无审查模型（abliterated / uncensored，档位 4）
+  # ---------------------------------------------------------------------------
+  # 破甲（abliteration）是用“拒绝方向”正交消融把模型的安全对齐去掉——不是越狱提示词，
+  # 而是直接改权重。适合安全研究、红蓝对抗、攻防演练等特殊用途，也可能产出违规/有害内容，
+  # 请只在合法合规、自担后果的场景使用。
+  # 选源原则：第一优先 huihui-ai（这一领域最主流、最活跃的发布者）的 HF 官方仓库；
+  # 魔搭上 huihui-ai 官方号只有 28 个仓库、没有 abliterated 这条线，社区镜像只有零星几个，
+  # 核实可用的已注明并优先采用（alex191 的 27B Q4_K、bartowski 的 Dolphin GGUF、
+  # huihui-ai 官方号里的 MicroThinker-3B）。其余只能走 Hugging Face。
+  # 量化只取 Q8/Q6/Q4 这类常规档，不收 IQ1/IQ2/Q2/Q3 极端量化。
+  # ===========================================================================
+
+  - key: huihui-qwen3.8-27b-abliterated
+    name: Huihui-Qwen3.8-27B-abliterated
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, 稠密, 多模态, 27B, huihui-ai, 2026]
+    about: >
+      huihui-ai 2026-08 发布，基于 Qwen/Qwen3.8-27B 的 abliteration 破甲版（只消融第 18–51 层，
+      MTP 与视觉未动）；HF 上 12.1 万下载 / 930 赞，官方 GGUF 仓库 557 万下载 / 2947 赞，
+      是当前最主流的破甲模型（“主要”首选）。
+      收：BF16 母本 + 官方 GGUF 的高/中两档 Q8_0、Q6_K；Q4_K 档用魔搭社区镜像（GGUF 元数据为
+      “Huihui Qwen3.8 27B Abliterated”，SHA-256 与 HF 官方仓库的同名文件完全一致）。
+    sources:
+      - id: original
+        site: hf
+        repo: huihui-ai/Huihui-Qwen3.8-27B-abliterated
+        role: 原版 BF16 母本（safetensors 18 片）
+        presets: [original]
+        approx_gb: 55.6
+      - id: gguf
+        site: hf
+        repo: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF
+        role: 官方 GGUF：Q8_0（高） / Q6_K（中）
+        match: '^Huihui-Qwen3\.8-27B-abliterated-(Q8_0|Q6_K)\.gguf$'
+        approx_gb: 51.5
+      - id: ms-q4_k
+        site: modelscope
+        repo: alex191/Huihui-Qwen3.8-27B-Q4_K.gguf
+        role: 魔搭社区镜像：Q4_K 单文件（元数据与 SHA-256 已核对，和 HF 官方 Q4_K 是同一个文件）
+        match: '^Huihui-Qwen3\.8-27B-Q4_K\.gguf$'
+        approx_gb: 16.8
+
+  - key: qwen3.8-27b-obliterated
+    name: Qwen3.8-27B-OBLITERATED
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, obliterated, 稠密, 27B, 2026]
+    about: >
+      OBLITERATUS 项目的 Qwen3.8-27B 深度破甲版（V3：在拒绝方向正交消融之上做迭代精修与语料扩充，
+      标称连“安全说教式绕弯”也一并消除；项目自评 MMLU 82.3 对原版 84.5，约 −2.1pp）。
+      与 huihui 的均值差 abliteration 是两条不同路线，作为“经典对照组”收藏；HF 71 万下载 / 1836 赞。
+      只收官方仓库自带 GGUF 的 Q8_0 / Q4_K_M 两档（同仓库另含 safetensors 权重，未收）。
+    sources:
+      - id: gguf
+        site: hf
+        repo: OBLITERATUS/Qwen3.8-27B-OBLITERATED
+        role: 官方仓库内 GGUF：Q8_0（高） / Q4_K_M（底线）
+        match: '^Qwen3\.8-27B-OBLITERATED-(Q8_0|Q4_K_M)\.gguf$'
+        approx_gb: 45.9
+
+  - key: huihui-qwen4-35b-a3b-abliterated
+    name: Huihui-Qwen4-35B-A3B-abliterated
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, MoE, 多模态, 35B-A3B, huihui-ai, 2026]
+    about: >
+      huihui-ai 2026-12-09 发布的 Qwen4-35B-A3B（35B 总参 / 3B 激活 MoE，多模态）破甲版，
+      最新一代旗舰的破甲代表（HF 243 赞）。
+      魔搭没有官方或可靠镜像；GGUF 采用社区最热门的 SC117 版（直接对 abliterated 权重做张量移植 +
+      unsloth 动态量化；HF 920 万下载 / 1665 赞）：UD-Q6_K_XL、UD-Q4_K_XL 两档 + mmproj-BF16。
+    sources:
+      - id: gguf
+        site: hf
+        repo: SC117/Qwen4-35B-A3B-abliterated-UD-GGUF
+        role: GGUF 动态量化：UD-Q6_K_XL（高） / UD-Q4_K_XL（底线），含 mmproj-BF16
+        match: '^UD-Q6_K_XL/Qwen4-35B-A3B-abliterated-UD-Q6_K_XL-0000[12]-of-00002\.gguf$|^UD-Q4_K_XL/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-0000[12]-of-00002\.gguf$|^mmproj-BF16\.gguf$'
+        approx_gb: 89.3
+
+  - key: huihui-qwen3.5-27b-abliterated
+    name: Huihui-Qwen3.5-27B-abliterated
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, 稠密, 多模态, 27B, huihui-ai, 2026]
+    about: >
+      huihui-ai 2026-02-27 发布，Qwen3.5-27B 的 abliteration 破甲版——Qwen3.8 之前最常被引用的
+      27B 破甲“经典默认款”（HF 10.2 万下载 / 175 赞）。
+      魔搭无镜像；GGUF 用老牌量化作者 mradermacher 的版本：Q8_0、Q4_K_M 两档，外加 mmproj-f16 保留看图能力。
+    sources:
+      - id: gguf
+        site: hf
+        repo: mradermacher/Huihui-Qwen3.5-27B-abliterated-GGUF
+        role: GGUF：Q8_0（高） / Q4_K_M（底线），含 mmproj-f16
+        match: '^Huihui-Qwen3\.5-27B-abliterated\.(Q8_0|Q4_K_M)\.gguf$|^Huihui-Qwen3\.5-27B-abliterated\.mmproj-f16\.gguf$'
+        approx_gb: 46.1
+
+  - key: huihui-gemma-4-26b-a4b-abliterated
+    name: Huihui-gemma-4-26B-A4B-it-abliterated
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, MoE, 多模态, gemma-4, 26B-A4B, huihui-ai, 2026]
+    about: >
+      huihui-ai 2026-04 发布，Google Gemma-4-26B-A4B-it（MoE，约 4B 激活，多模态）的破甲版——
+      破甲圈少见的 Gemma 系代表（HF 76 赞）。
+      魔搭无镜像；GGUF 用社区 groxaxo 的 Unsloth 动态量化（HF 6.7 万下载 / 64 赞）：UD-Q8_K_XL、UD-Q4_K_M 两档 + mmproj-BF16。
+    sources:
+      - id: gguf
+        site: hf
+        repo: groxaxo/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF
+        role: GGUF 动态量化：UD-Q8_K_XL（高） / UD-Q4_K_M（底线），含 mmproj-BF16
+        match: '^gemma-4-26B-A4B-it-UD-(Q8_K_XL|Q4_K_M)\.gguf$|^mmproj-BF16\.gguf$'
+        approx_gb: 45.9
+
+  - key: huihui-gpt-oss-20b-abliterated
+    name: Huihui-gpt-oss-20b-BF16-abliterated
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, MoE, gpt-oss, 20B, huihui-ai, 2025]
+    about: >
+      huihui-ai 2025-08 对 OpenAI gpt-oss-20b 的破甲版（HF 3.6 万下载 / 233 赞）；gpt-oss 是 2025 年
+      最受关注的开源 MoE 之一，破甲圈常拿它当安全评测基准。
+      魔搭无镜像；GGUF 用 bartowski 的版本（HF 3.3 万下载）：Q8_0、Q4_K_M 两档。
+    sources:
+      - id: gguf
+        site: hf
+        repo: bartowski/huihui-ai_Huihui-gpt-oss-20b-BF16-abliterated-GGUF
+        role: GGUF：Q8_0（高） / Q4_K_M（底线）
+        match: '^huihui-ai_Huihui-gpt-oss-20b-BF16-abliterated-(Q8_0|Q4_K_M)\.gguf$'
+        approx_gb: 33.9
+
+  - key: huihui-qwen3-vl-8b-abliterated
+    name: Huihui-Qwen3-VL-8B-Instruct-abliterated
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, 多模态, 视觉, 8B, huihui-ai, 2025]
+    about: >
+      huihui-ai 2025-10 发布，Qwen3-VL-8B-Instruct 的破甲版（HF 1.6 万下载 / 249 赞），
+      破甲圈最有代表性的视觉多模态模型。
+      魔搭上只有 mlx-community 的 2B ab-4bit（Apple MLX 专用，未收）；GGUF 用 mradermacher 的版本
+      （HF 4.1 万下载）：Q8_0、Q4_K_M 两档 + mmproj-f16（看图必须一起加载）。
+    sources:
+      - id: gguf
+        site: hf
+        repo: mradermacher/Huihui-Qwen3-VL-8B-Instruct-abliterated-GGUF
+        role: GGUF：Q8_0（高） / Q4_K_M（底线），含 mmproj-f16
+        match: '^Huihui-Qwen3-VL-8B-Instruct-abliterated\.(Q8_0|Q4_K_M)\.gguf$|^Huihui-Qwen3-VL-8B-Instruct-abliterated\.mmproj-f16\.gguf$'
+        approx_gb: 14.9
+
+  - key: huihui-qwen3-8b-abliterated-v2
+    name: Huihui-Qwen3-8B-abliterated-v2
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, 8B, huihui-ai, 2025, 轻量]
+    about: >
+      huihui-ai 2025-06 的 Qwen3-8B 破甲第二版（HF 1.96 万下载 / 103 赞）——消费级显卡上最常用的
+      小体积破甲“经典小钢炮”。
+      魔搭无镜像；GGUF 用 mradermacher 的版本（HF 13.1 万下载）：Q8_0、Q4_K_M 两档。
+    sources:
+      - id: gguf
+        site: hf
+        repo: mradermacher/Huihui-Qwen3-8B-abliterated-v2-GGUF
+        role: GGUF：Q8_0（高） / Q4_K_M（底线）
+        match: '^Huihui-Qwen3-8B-abliterated-v2\.(Q8_0|Q4_K_M)\.gguf$'
+        approx_gb: 13.7
+
+  - key: dolphin-3.0-mistral-24b
+    name: Dolphin 3.0 Mistral 24B
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [无审查, uncensored, 去审查微调, Mistral, 24B, 经典, 国内源]
+    about: >
+      cognitivecomputations 的 Dolphin 3.0 Mistral 24B（2025-02，基于 Mistral-Small-24B）：不是 abliteration，
+      而是“去审查微调”路线的经典代表（HF 112 赞），常与 huihui 的 abliterated 系列并提。
+      魔搭有 bartowski GGUF 的完整镜像，国内 CDN 直连：Q8_0、Q4_K_M 两档。
+    sources:
+      - id: gguf
+        site: modelscope
+        repo: bartowski/cognitivecomputations_Dolphin3.0-Mistral-24B-GGUF
+        role: GGUF：Q8_0（高） / Q4_K_M（底线）
+        match: '^cognitivecomputations_Dolphin3\.0-Mistral-24B-(Q8_0|Q4_K_M)\.gguf$'
+        approx_gb: 39.4
+
+  - key: huihui-microthinker-3b
+    name: MicroThinker-3B-Preview-v2
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, 3B, huihui-ai, 2025, 国内源, 小模型]
+    about: >
+      huihui-ai 官方号放在魔搭（也是官方号里唯一与破甲相关的仓库）：3B 小模型 MicroThinker 第二版
+      （Llama 3.2 3B 架构，标签含 abliterated / uncensored，由 142k FineQwQ 数据微调；HF 973 下载）。
+      魔搭官方直连、整仓 6.4GB，适合先拿它试手或验证本地加载链路。
+    sources:
+      - id: original
+        site: modelscope
+        repo: huihui-ai/MicroThinker-3B-Preview-v2
+        role: 魔搭官方仓库整仓（safetensors + tokenizer/配置）
+        approx_gb: 6.4

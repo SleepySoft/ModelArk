@@ -999,6 +999,7 @@ CATEGORY_CN = {
     "audio": "语音与音乐",
     "embedding": "向量与重排",
     "vision": "视觉、OCR 与多模态",
+    "uncensored": "破甲 / 无审查（特殊用途）",
 }
 
 
@@ -1114,7 +1115,7 @@ def cmd_index(cat: dict, args) -> int:
     n_src = sum(len(e.get("sources", [])) for e in entries)
     lines.append(f"- 条目 {len(entries)} 个，来源仓库 {n_src} 个")
     lines.append(f"- 存档根目录：`{root}`")
-    lines.append("- 档位：1=精简档  2=推荐档  3=全量档（`sync --tier N` 表示收 N 及以下）")
+    lines.append("- 档位：1=精简档  2=推荐档  3=全量档  4=破甲档（`sync --tier N` 表示收 N 及以下；破甲档是特殊用途分类，只要它请用 `sync --tier 4 --category uncensored`）")
     lines.append("")
 
     cats_order = []
@@ -1677,7 +1678,7 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add_filters(sp):
-        sp.add_argument("--tier", type=int, help="只处理档位 <= N 的条目 (1/2/3)")
+        sp.add_argument("--tier", type=int, help="只处理档位 <= N 的条目 (1=精简 2=推荐 3=全量 4=破甲)")
         sp.add_argument("--category", help="只处理某个分类，如 llm-current")
         sp.add_argument("--only", help="只处理指定 key（逗号分隔）")
 

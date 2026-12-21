@@ -322,7 +322,7 @@ class Monitor:
 
         # 档位汇总
         tiers = []
-        for T in (1, 2, 3):
+        for T in (1, 2, 3, 4):
             sub = [r for r in rows if r["tier"] <= T and not r["optional"]]
             est = sum(r["approx_gb"] for r in sub)
             done_est = sum(r["approx_gb"] for r in sub if r["state"] in DONE)
@@ -695,6 +695,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#9cdcfe}
       <button class="btn" data-f="t1" onclick="setFilter(this,'t1')">档位1</button>
       <button class="btn" data-f="t2" onclick="setFilter(this,'t2')">档位2</button>
       <button class="btn" data-f="t3" onclick="setFilter(this,'t3')">档位3</button>
+      <button class="btn" data-f="t4" onclick="setFilter(this,'t4')">破甲档</button>
       <button class="btn" data-f="incomplete" onclick="setFilter(this,'incomplete')">未完成</button>
       <span class="small" id="catCount"></span>
     </div>
@@ -782,9 +783,9 @@ function render(){
   b.textContent = warn;
 
   // ---- 概览卡片 ----
-  const TIER_CN = ['', '精简档', '推荐档', '全量档'];
+  const TIER_CN = ['', '精简档', '推荐档', '全量档', '破甲档'];
   const rt = s.run_tier || 1;
-  const tc = s.tiers[Math.max(0, Math.min(3, rt) - 1)] || s.tiers[0];
+  const tc = s.tiers[Math.max(0, Math.min(4, rt) - 1)] || s.tiers[0];
   const speed = s.aria2_mb_s;
   const cards = [
     {k:'已归档', v:`${fmtGB(s.summary.complete_gb)} GB`,
@@ -828,7 +829,7 @@ function render(){
   $('tiers').innerHTML = s.tiers.map(t=>`
     <div style="margin:6px 0 12px">
       <div style="display:flex;justify-content:space-between;font-size:13px">
-        <span>${['','① 精简档（tier ≤ 1）','② 推荐档（tier ≤ 2）','③ 全量档（tier ≤ 3）'][t.tier]}${t.tier === rt ? ' <span class="tag ok">当前 sync</span>' : ''}</span>
+        <span>${['','① 精简档（tier ≤ 1）','② 推荐档（tier ≤ 2）','③ 全量档（tier ≤ 3）','④ 破甲档（tier ≤ 4）'][t.tier]}${t.tier === rt ? ' <span class="tag ok">当前 sync</span>' : ''}</span>
         <span class="small">${t.done_sources}/${t.sources} 来源 · ${fmtGB(t.done_gb)} / 约 ${fmtGB(t.est_gb)} GB · ${t.pct}%</span>
       </div>
       <div class="bar"><i class="done" style="width:${Math.min(100,t.pct)}%"></i></div>
@@ -898,6 +899,7 @@ function renderCatalog(){
     if(FILTER === 't1' && !(e.tier <= 1)) return false;
     if(FILTER === 't2' && !(e.tier <= 2)) return false;
     if(FILTER === 't3' && !(e.tier <= 3)) return false;
+    if(FILTER === 't4' && e.tier !== 4) return false;
     if(FILTER === 'incomplete' && e.sources.every(s=>s.state === 'COMPLETE' || s.state === 'TAPE')) return false;
     if(q){
       const hay = [e.key, e.name, e.license, (e.tags||[]).join(' '), (e.sources||[]).map(s=>s.repo+' '+s.role).join(' '), e.about].join(' ').toLowerCase();
