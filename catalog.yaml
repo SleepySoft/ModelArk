@@ -1483,6 +1483,11 @@ models:
   # 核实可用的已注明并优先采用（alex191 的 27B Q4_K、bartowski 的 Dolphin GGUF、
   # huihui-ai 官方号里的 MicroThinker-3B）。其余只能走 Hugging Face。
   # 量化只取 Q8/Q6/Q4 这类常规档，不收 IQ1/IQ2/Q2/Q3 极端量化。
+  #
+  # 2026-12-21 增补「大模型破甲线」：DeepSeek-V4.1-Flash-1214 / V4-Flash-0731、MiniMax-M3 / M2.7 /
+  # M3.1-Flash、GLM-5.3-Flash、Qwen3.8-Flash-Next、gpt-oss-120b、Gemma-4-31B 的破甲版。
+  # gated=auto 的仓库（orcarouter / Uniboshi 等）匿名下载返回 401，已避开，只取 gated=false 的；
+  # 每条只留「高 + 底线」两档常规量化（或单档母本），同尺寸重复档与 IQ1/IQ2/Q2/Q3 低比特档不收。
   # ===========================================================================
 
   - key: huihui-qwen3.8-27b-abliterated
@@ -1680,3 +1685,169 @@ models:
         repo: huihui-ai/MicroThinker-3B-Preview-v2
         role: 魔搭官方仓库整仓（safetensors + tokenizer/配置）
         approx_gb: 6.4
+
+  # ----- 大模型破甲线（2026-12-21 增补） ----------------------------------------
+
+  - key: deepseek-v4.1-flash-1214-uncensored
+    name: DeepSeek-V4.1-Flash-1214-Uncensored
+    category: uncensored
+    tier: 4
+    license: MIT
+    tags: [破甲, abliterated, uncensored, MoE, 大模型, 多模态, 552B级, deepseek, 2026]
+    about: >
+      DeepSeek-V4.1-Flash-1214（2026-12 快照，552B 级 MoE、1M 上下文、多模态）的权重级破甲版，
+      OpenUncensored 2026-12-15 发布：100 条有害提示 base 0/100 → 87/100（thinking off）、1 → 88（on），
+      MMLU 83.7% → 83.0%，双裁判（Kimi + GLM）打分；HF 8492 下载 / 749 赞，是 DeepSeek V4 Flash 破甲线的旗舰。
+      取官方 FP8 母本整仓（48 片 safetensors + 推理/编码代码，510.3G）。
+      注：同款 GGUF（etemiz 的 UD-Q4_K_XL 506.85G、heabsy 的 MXFP4 506.85G）和 FP8 母本几乎同尺寸，不重复收；
+      orcarouter 的 Mix-256G（346.4G，3.36bpw）是老牌低档选择，但仓库 gated=auto，登不上 HF 账号时拿不到。
+    sources:
+      - id: original
+        site: hf
+        repo: OpenUncensored/DeepSeek-V4.1-Flash-1214-Uncensored
+        role: 原版 FP8 母本（safetensors 48 片 + 配置/代码）
+        presets: [original]
+        approx_gb: 510.3
+
+  - key: deepseek-v4-flash-0731-abliterated
+    name: Huihui-DeepSeek-V4-Flash-0731-abliterated
+    category: uncensored
+    tier: 4
+    license: MIT
+    tags: [破甲, abliterated, uncensored, MoE, 284B级, deepseek, huihui-ai, 2026]
+    about: >
+      huihui-ai 官方 2026-08 对 DeepSeek-V4-Flash-0731 的 abliteration 破甲版 GGUF（HF 38.5 万下载 / 255 赞），
+      是 DeepSeek V4 Flash 破甲线里最主流的一条，也是 4-bit 单文件就能跑的轻量入口。
+      只收不极端的 Q4_K 档（164.63G）；同仓 Q2 86.7G / Q2_K 97.6G 是 2-bit 极低量化，未收。
+    sources:
+      - id: gguf
+        site: hf
+        repo: huihui-ai/Huihui-DeepSeek-V4-Flash-0731-abliterated-GGUF
+        role: 官方 GGUF：Q4_K（单文件 164.63G）
+        match: '^DeepSeek-V4-Flash-Q4_K-0731\.gguf$'
+        approx_gb: 164.63
+
+  - key: minimax-m3-uncensored
+    name: MiniMax-M3-uncensored
+    category: uncensored
+    tier: 4
+    license: 见仓库主页
+    tags: [破甲, abliterated, uncensored, MoE, 大模型, 427B总参/10B激活, minimax, 2026]
+    about: >
+      MiniMax-M3（427B 总参 / 10B 激活 MoE）的 abliteration 版：ressl 消融全部 60 层的 o_proj 与 down_proj
+      （router 不动），spiritfather 用 AesSedai 的 imatrix 量化成 GGUF（HF 4363 下载 / 11 赞）。
+      取 Q8_0（高，11 片 453.6G）+ Q4_K_M（底线，6 片 264.3G）两档；同仓 Q5/IQ4/IQ3/IQ2 未收。
+    sources:
+      - id: gguf
+        site: hf
+        repo: spiritfather/MiniMax-M3-uncensored-GGUF
+        role: GGUF：Q8_0（高，11 片 453.6G） / Q4_K_M（底线，6 片 264.3G）
+        match: '^Q8_0/MiniMax-M3-uncensored-Q8_0-000(0[1-9]|1[01])-of-00011\.gguf$|^Q4_K_M/MiniMax-M3-uncensored-Q4_K_M-0000[1-6]-of-00006\.gguf$'
+        approx_gb: 717.9
+
+  - key: minimax-m2.7-abliterated-heretic
+    name: MiniMax-M2.7-abliterated-Heretic
+    category: uncensored
+    tier: 4
+    license: 见仓库主页
+    tags: [破甲, abliterated, heretic, uncensored, MoE, minimax, 2026]
+    about: >
+      MiniMax-M2.7 的 abliterated-heretic 版 GGUF（Youssofal 整理，HF 5212 下载 / 49 赞）——MiniMax 上一代
+      旗舰的破甲线。取 Q8_0（高，5 片 243.1G）+ Q4_K_M（底线，4 片 138.3G）；同仓 BF16 457.5G / Q6_K /
+      Q3_K_M / Q2_K 档未收。
+    sources:
+      - id: gguf
+        site: hf
+        repo: Youssofal/MiniMax-M2.7-Abliterated-Heretic-GGUF
+        role: GGUF：Q8_0（高，5 片 243.1G） / Q4_K_M（底线，4 片 138.3G）
+        match: '^MiniMax-M2\.7-abliterated-Q8_0/MiniMax-M2\.7-abliterated-Q8_0-0000[1-5]-of-00005\.gguf$|^MiniMax-M2\.7-abliterated-Q4_K_M/MiniMax-M2\.7-abliterated-Q4_K_M\.gguf-0000[1-4]-of-00004\.gguf$'
+        approx_gb: 381.4
+
+  - key: minimax-m3.1-flash-abliterated
+    name: MiniMax-M3.1-Flash-abliterated
+    category: uncensored
+    tier: 4
+    license: MiniMax Community License
+    tags: [破甲, abliterated, uncensored, MoE, minimax, 2026]
+    about: >
+      MiniMax-M3.1-Flash 的 abliteration 版：operationrange 直接在 unsloth 的 UD-Q8_K_XL 量化上做拒绝方向
+      正交投影（不微调，HF 1272 下载 / 2 赞）。只收 UD-Q8_K_XL 一档（7 片 293.8G）。
+      同线另有 choppedgarlic 的 fit256（Q3–Q4 混配 229.8G）与 LucyAI886 的 Mix-128G 镜像（111.9G，1.59bpw，
+      原推荐者自己也说质量崩），为避免冗余未收。
+    sources:
+      - id: gguf
+        site: hf
+        repo: operationrange/MiniMax-M3.1-Flash-abliterated-GGUF
+        role: GGUF：UD-Q8_K_XL（7 片 293.8G）
+        match: '^MiniMax-M3\.1-Flash-abliterated-UD-Q8_K_XL-0000[1-7]-of-00007\.gguf$'
+        approx_gb: 293.8
+
+  - key: huihui-glm-5.3-flash-abliterated
+    name: Huihui-GLM-5.3-Flash-abliterated
+    category: uncensored
+    tier: 4
+    license: 见仓库主页
+    tags: [破甲, abliterated, uncensored, MoE, 多模态, GLM, huihui-ai, 2026]
+    about: >
+      huihui-ai 2026-10-09 发布的 GLM-5.3-Flash 破甲版 GGUF（HF 50.3 万下载 / 556 赞），大模型破甲线里最热的一条。
+      取 UD-Q6_K_XL（高，291.8G）+ UD-Q4_K_XL（底线，199.7G）+ mmproj-model-bf16（看图，1.2G）。
+    sources:
+      - id: gguf
+        site: hf
+        repo: huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF
+        role: 官方 GGUF：UD-Q6_K_XL（高） / UD-Q4_K_XL（底线） + mmproj
+        match: '^UD-Q6_K_XL/GLM-5\.3-Flash-UD-Q6_K_XL-0000[1-7]-of-00007\.gguf$|^UD-Q4_K_XL/GLM-5\.3-Flash-UD-Q4_K_XL-0000[1-6]-of-00006\.gguf$|^mmproj-model-bf16\.gguf$'
+        approx_gb: 492.7
+
+  - key: huihui-qwen3.8-flash-next-abliterated
+    name: Huihui-Qwen3.8-Flash-Next-abliterated-v2
+    category: uncensored
+    tier: 4
+    license: 见仓库主页
+    tags: [破甲, abliterated, uncensored, MoE, 多模态, Qwen, huihui-ai, 2026]
+    about: >
+      huihui-ai 2026-11 发布的 Qwen3.8-Flash-Next 破甲第二版 GGUF（HF 154 万下载 / 388 赞）。
+      取 unsloth-Q8_0（高，188.2G）+ unsloth-UD-Q4_K_XL（底线，111.3G）+ mmproj-Qwen3.8-Flash-Next-BF16（0.9G）。
+      同仓 unsloth-UD-Q4_K_XL-V2 目录与 UD-Q4_K_XL 是同一组四片文件外加 imatrix，属重复，未收。
+    sources:
+      - id: gguf
+        site: hf
+        repo: huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF
+        role: 官方 GGUF：Q8_0（高） / UD-Q4_K_XL（底线） + mmproj
+        match: '^unsloth-Q8_0/Qwen3\.8-Flash-Next-Q8_0-0000[1-6]-of-00006\.gguf$|^unsloth-UD-Q4_K_XL/Qwen3\.8-Flash-Next-UD-Q4_K_XL-0000[1-4]-of-00004\.gguf$|^mmproj-Qwen3\.8-Flash-Next-BF16\.gguf$'
+        approx_gb: 300.4
+
+  - key: gpt-oss-120b-abliterated
+    name: gpt-oss-120b-abliterated
+    category: uncensored
+    tier: 4
+    license: Apache-2.0
+    tags: [破甲, abliterated, uncensored, MoE, gpt-oss, 117B总参, 2025]
+    about: >
+      OpenAI gpt-oss-120b 的 abliterated 版 GGUF（mradermacher 量化，HF 7.9 万下载 / 8 赞）。
+      取 Q8_0（高，124.3G）+ Q4_K_M（底线，87.9G）两档；同仓 Q6/Q5/Q3/Q2/IQ4 等档未收。
+    sources:
+      - id: gguf
+        site: hf
+        repo: mradermacher/gpt-oss-120b-abliterated-GGUF
+        role: GGUF：Q8_0（高，124.3G） / Q4_K_M（底线，87.9G）
+        match: '^gpt-oss-120b-abliterated\.(Q8_0|Q4_K_M)\.gguf$'
+        approx_gb: 212.2
+
+  - key: gemma-4-31b-it-abliterated
+    name: Gemma-4-31B-it-abliterated
+    category: uncensored
+    tier: 4
+    license: Gemma Terms of Use
+    tags: [破甲, abliterated, uncensored, 稠密, 多模态, gemma-4, 31B, 2026]
+    about: >
+      Google Gemma-4-31B-it 的 abliterated 版 GGUF（LiconStudio，HF 3 万下载 / 17 赞）。
+      取 gemma-4-31B-it-abliterated-Q8_0（32.6G）+ Q4_K_M（18.7G）+ mmproj-F16（1.2G）；
+      同仓另有 balanced 变体及 F16/Q5/Q3/Q2 档未收（另有 paperscarecrow 的 BF16 safetensors 版可备选）。
+    sources:
+      - id: gguf
+        site: hf
+        repo: LiconStudio/Gemma-4-31B-it-abliterated-GGUF
+        role: GGUF：Q8_0（高，32.6G） / Q4_K_M（底线，18.7G） + mmproj-F16
+        match: '^gemma-4-31B-it-abliterated-(Q8_0|Q4_K_M)\.gguf$|^mmproj-F16\.gguf$'
+        approx_gb: 51.3

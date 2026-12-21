@@ -197,9 +197,9 @@ MoE 模型在 Q4 底线之上多给 Q6/Q8 档；最大的那一批模型归入�
 
 档案馆单独留了一档收录**破甲模型**（abliterated / uncensored）。所谓破甲，是用“拒绝方向”正交消融（或去审查微调）直接改权重、把模型的安全对齐拿掉——不是越狱提示词。它适合安全研究、红蓝对抗、攻防演练等特殊用途，也可能产出违规或有害内容，**请只在合法合规、自担后果的场景下使用**。
 
-- **选源** —— 第一优先 `huihui-ai` 的 Hugging Face 官方仓库（这一领域最主流、最活跃的发布者），外加 `OBLITERATUS`（另一条深度破甲路线）与 `cognitivecomputations/Dolphin 3.0`（去审查微调的经典代表）。
+- **选源** —— 第一优先 `huihui-ai` 的 Hugging Face 官方仓库（这一领域最主流、最活跃的发布者），外加 `OBLITERATUS`（另一条深度破甲路线）与 `cognitivecomputations/Dolphin 3.0`（去审查微调的经典代表）；2026-12 增补了大模型破甲线：`OpenUncensored` 的 DeepSeek-V4.1-Flash-1214-Uncensored（FP8 母本）、huihui-ai 的 DeepSeek-V4-Flash-0731 / GLM-5.3-Flash / Qwen3.8-Flash-Next、`spiritfather` 的 MiniMax-M3、`Youssofal` 的 MiniMax-M2.7、`operationrange` 的 MiniMax-M3.1-Flash、`mradermacher` 的 gpt-oss-120b、`LiconStudio` 的 Gemma-4-31B。`gated=auto` 的仓库（如 `orcarouter`）未登录时返回 401，已避开。
 - **国内源** —— 魔搭上 `huihui-ai` 官方号只有 28 个仓库、没有 abliterated 这条线；社区镜像也只有零星几个。核实可用的已优先采用并在 `catalog.yaml` 行尾注明：`alex191/Huihui-Qwen3.8-27B-Q4_K.gguf`（元数据与 SHA-256 和 HF 官方 Q4_K 一致）、`bartowski/cognitivecomputations_Dolphin3.0-Mistral-24B-GGUF`（整仓镜像）、以及魔搭官方号里唯一与破甲相关的 `huihui-ai/MicroThinker-3B-Preview-v2`。其余只能走 Hugging Face。
-- **量化** —— 同样只取 Q8/Q6/Q4 常规档（`Q8_0`/`UD-Q8_K_XL` + `Q6_K`/`Q4_K_M`/`UD-Q4_K_XL`），不收 IQ1/IQ2/Q2/Q3 极端量化；多模态模型的 GGUF 一并带上 `mmproj`。
+- **量化** —— 同样只取 Q8/Q6/Q4 常规档（`Q8_0`/`UD-Q8_K_XL` + `Q6_K`/`Q4_K_M`/`UD-Q4_K_XL`），不收 IQ1/IQ2/Q2/Q3 极端量化；多模态模型的 GGUF 一并带上 `mmproj`。大模型每条只留「高 + 底线」两档（例如 DeepSeek-V4.1-Flash-1214 只收 FP8 母本——它的 UD-Q4_K_XL GGUF 与母本同为 ~475 GiB，不重复收）。
 - **怎么下** —— 它独立于前三个档位：`sync --tier 4 --category uncensored` 只收破甲档（或 `--only <key>` 挑单个）；直接 `sync --tier 4` 按 `tier ≤ N` 规则会连 1–3 档一起收。
 
 ## 受限（gated）仓库
@@ -257,7 +257,7 @@ python archive.py state disk --cut T2026-01                   # 解除整卷（�
 
 ## 默认清单里有什么
 
-仓库自带的 `catalog.yaml` 是作者个人的精选馆藏：**90 个条目、106 个来源**，分八类：
+仓库自带的 `catalog.yaml` 是作者个人的精选馆藏：**99 个条目、115 个来源**，分八类：
 
 | 分类 | 内容 | 条目数 |
 |---|---|---:|
@@ -268,9 +268,9 @@ python archive.py state disk --cut T2026-01                   # 解除整卷（�
 | `audio` | Whisper v3/turbo、Kokoro、VoxCPM2、Qwen3-TTS、Parakeet、MiniMax-Music3、Stable Audio Open、pyannote | 9 |
 | `embedding` | all-MiniLM-L6-v2、BGE-M3、BGE-reranker-v2-m3、EmbeddingGemma | 5 |
 | `vision` | CLIP、Florence-2、DeepSeek-OCR、GLM-OCR、Unlimited-OCR、Qwen3-VL、SAM3、MiniCPM | 9 |
-| `uncensored` | 破甲 / 无审查（档位 4）：huihui-ai 的 Qwen3.8/3.5-27B、Qwen4-35B-A3B、Gemma-4-26B-A4B、gpt-oss-20b、Qwen3-VL-8B、Qwen3-8B v2，OBLITERATUS 的 Qwen3.8-27B-OBLITERATED、Dolphin 3.0 Mistral 24B、MicroThinker-3B | 10 |
+| `uncensored` | 破甲 / 无审查（档位 4）：huihui-ai 的 Qwen3.8/3.5-27B、Qwen4-35B-A3B、GLM-5.3-Flash、Qwen3.8-Flash-Next、DeepSeek-V4-Flash-0731、Gemma-4-26B-A4B / 31B、gpt-oss-20b / 120b、Qwen3-VL-8B、Qwen3-8B v2；OpenUncensored 的 DeepSeek-V4.1-Flash-1214-Uncensored；MiniMax-M3 / M3.1-Flash / M2.7；OBLITERATUS 的 Qwen3.8-27B-OBLITERATED、Dolphin 3.0 Mistral 24B、MicroThinker-3B | 19 |
 
-三档预算（估算，不含选配来源）：**档位 1 ≈ 1.3 TB · 档位 2 ≈ 5.7 TB · 档位 3 ≈ 13.7 TB**；另有独立的**破甲档（档位 4）≈ 0.46 TB**（10 条目 / 12 来源）。
+三档预算（估算，不含选配来源）：**档位 1 ≈ 1.3 TB · 档位 2 ≈ 5.7 TB · 档位 3 ≈ 13.7 TB**；另有独立的**破甲档（档位 4）≈ 3.6 TB**（19 条目 / 21 来源）。
 
 > 清单只是 YAML —— 换成你自己的列表即可。字段说明也写在 `catalog.yaml` 文件头的注释里。
 
