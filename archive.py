@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -283,6 +284,47 @@ def hf_resolve(repo: str, revision, source: dict, presets: dict, timeout: float 
 
 
 # --------------------------------------------------------------------------- #
+# ModelScope（魔搭）辅助：国内直连、不走代理（省代理流量）
+# --------------------------------------------------------------------------- #
+MS_ENDPOINT = "https://modelscope.cn"
+
+
+def ms_endpoint(cfg: dict) -> str:
+    return str((cfg or {}).get("modelscope_endpoint") or MS_ENDPOINT).rstrip("/")
+
+
+def ms_api_files(repo: str, revision: str = "master", timeout: float = 30.0) -> list:
+    """直连魔搭 API 拉取仓库文件清单（递归）。返回 [{path,size,sha256}]，只含 blob 文件。
+    魔搭返回的 Sha256 经实测就是文件内容 SHA256（LFS 大文件与普通小文件都一致）。"""
+    url = (f"{MS_ENDPOINT}/api/v1/models/{quote(repo, safe='/')}/repo/files"
+           f"?Revision={quote(str(revision))}&Root=&Recursive=true")
+    req = urllib.request.Request(url, headers={"User-Agent": "ModelArk/1.0"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 明确不走代理
+    with opener.open(req, timeout=timeout) as resp:
+        j = json.loads(resp.read().decode("utf-8"))
+    if j.get("Code") not in (None, 200):
+        raise RuntimeError(f"魔搭 API 返回 Code={j.get('Code')}: {j.get('Message')}")
+    out = []
+    for f in (j.get("Data") or {}).get("Files") or []:
+        if f.get("Type") != "blob":
+            continue
+        out.append({"path": f["Path"], "size": int(f.get("Size") or 0), "sha256": f.get("Sha256") or None})
+    return out
+
+
+def ms_resolve(repo: str, revision, source: dict, presets: dict, timeout: float = 45.0) -> dict:
+    """魔搭版 hf_resolve：拉全仓文件表 → 按 presets/include/match 过滤 → 返回选中文件与大小/SHA256。
+    没写任何过滤规则 = 整仓下载（与旧版魔搭 CLI 分支的语义一致）。"""
+    rev = revision or "master"
+    files = _call_with_timeout(ms_api_files, timeout, repo, rev, timeout)
+    if not (source.get("presets") or source.get("include") or source.get("match")):
+        return {"sha": rev, "files": files}
+    chosen = select_files([f["path"] for f in files], source, presets)
+    lookup = {f["path"]: f for f in files}
+    return {"sha": rev, "files": [lookup[p] for p in chosen]}
+
+
+# --------------------------------------------------------------------------- #
 # 单实例锁：防止两个 sync 同时写同一个来源目录
 # --------------------------------------------------------------------------- #
 LOCK_NAME = ".sync.lock"
@@ -463,20 +505,18 @@ def partial_first(rem, d: Path):
     return sorted(rem, key=key)
 
 
-def aria2_download_hf(repo: str, sha: str, files, d: Path, cfg: dict):
-    """用 aria2c 多连接下载指定文件。返回 aria2 路径（None 表示不可用）。"""
+def _aria2_download(items, d: Path, cfg: dict, use_proxy: bool = True):
+    """items: [(url, 相对路径)]。用 aria2c 多连接下载。返回 aria2 路径（None 表示不可用）。"""
     aria = find_aria2(cfg)
     if not aria:
         return None
-    ep = str(cfg.get("hf_endpoint") or "https://huggingface.co").rstrip("/")
     conn = int(cfg.get("aria2_connections", 16))
     split = int(cfg.get("aria2_split", conn))
     jobs = int(cfg.get("aria2_jobs", 4))
     lines = []
-    for f in files:
-        url = f"{ep}/{repo}/resolve/{sha}/{quote(f['path'])}"
-        (d / f["path"]).parent.mkdir(parents=True, exist_ok=True)
-        lines += [url, f"  out={f['path']}", f"  dir={d}"]
+    for url, rel in items:
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        lines += [url, f"  out={rel}", f"  dir={d}"]
     cache = d / ".cache"
     cache.mkdir(parents=True, exist_ok=True)
     inp = cache / "aria2_input.txt"
@@ -488,7 +528,7 @@ def aria2_download_hf(repo: str, sha: str, files, d: Path, cfg: dict):
         "--file-allocation=none",
         "--max-tries=10", "--retry-wait=3",
         "--connect-timeout=15", "--timeout=30",
-        # 连接卡死降到极低速度时主动掐断重连（HF 的 CDN 偶发个别连接 0B/s 挂死）
+        # 连接卡死降到极低速度时主动掐断重连（CDN 偶发个别连接 0B/s 挂死）
         "--lowest-speed-limit=10K",
         # 每 5 秒打一次进度摘要，监控台（ui.py 解析 [##...] 行）才能在下载途中实时显示进度/速度
         "--summary-interval=5", "--console-log-level=error", "--download-result=hide",
@@ -496,7 +536,7 @@ def aria2_download_hf(repo: str, sha: str, files, d: Path, cfg: dict):
         "--auto-save-interval=10",
         "--show-console-readout=false",
     ]
-    proxy = cfg.get("proxy")
+    proxy = cfg.get("proxy") if use_proxy else None
     if proxy:
         cmd += ["--all-proxy", str(proxy)]
     if os.name == "nt":
@@ -508,6 +548,22 @@ def aria2_download_hf(repo: str, sha: str, files, d: Path, cfg: dict):
         # Ctrl+C：子进程已收到同一控制台信号；这里正常向上抛，由 cmd_sync 统一收尾
         raise
     return aria
+
+
+def aria2_download_hf(repo: str, sha: str, files, d: Path, cfg: dict):
+    """用 aria2c 多连接从 HuggingFace 下载指定文件。返回 aria2 路径（None 表示不可用）。"""
+    ep = str(cfg.get("hf_endpoint") or "https://huggingface.co").rstrip("/")
+    items = [(f"{ep}/{repo}/resolve/{sha}/{quote(f['path'])}", f["path"]) for f in files]
+    return _aria2_download(items, d, cfg, use_proxy=True)
+
+
+def aria2_download_ms(repo: str, revision: str, files, d: Path, cfg: dict):
+    """魔搭文件直接用 https://modelscope.cn/models/<repo>/resolve/<rev>/<path>（302 到国内 CDN）。
+    魔搭是国内源，刻意不走 settings.proxy（省代理流量）。"""
+    ep = ms_endpoint(cfg)
+    rev = quote(str(revision or "master"), safe="")
+    items = [(f"{ep}/models/{repo}/resolve/{rev}/{quote(f['path'])}", f["path"]) for f in files]
+    return _aria2_download(items, d, cfg, use_proxy=False)
 
 
 # --------------------------------------------------------------------------- #
@@ -655,50 +711,74 @@ def sync_source(entry: dict, source: dict, root: Path, presets: dict, cat: dict,
             return "failed", expected, f"下载后校验发现 {len(missing_after)} 个文件缺失或大小不符"
         return "downloaded", expected, f"完成 {len(files)} 文件 {fmt_gb(expected)}（rev {res['sha'][:10]}）"
 
-    # ---------------- ModelScope ----------------
+    # ---------------- ModelScope（魔搭，国内直连、不耗代理流量） ----------------
     if site == "modelscope":
-        approx = int(float(source.get("approx_gb", 0) or 0) * GB)
-        free = free_bytes(d if d.exists() else d.parent)
-        if approx and free < approx + min_free:
-            return "no_space", 0, (
-                f"磁盘空间不足：魔搭来源预估 {fmt_gb(approx)} + 余量 {min_free / GB:.0f}G，"
-                f"当前剩余 {free / GB:.1f}G"
-            )
-        if getattr(args, "dry_run", False):
-            return "would", approx, f"将经魔搭下载 约 {fmt_gb(approx)}（整仓或按 include 过滤）"
-
-        exe = Path(sys.executable).parent / ("modelscope.exe" if os.name == "nt" else "modelscope")
-        base = [str(exe)] if exe.exists() else [sys.executable, "-m", "modelscope.cli.cli"]
-        patterns = list(source.get("include") or [])
-        for pname in source.get("presets") or []:
-            patterns += list(presets.get(pname, []))
-        cmd = base + ["download", source["repo"], "--local_dir", str(d), "--max-workers", str(workers)]
-        if patterns:
-            cmd += ["--include"] + patterns
-        d.mkdir(parents=True, exist_ok=True)
-        ok = False
+        rev = source.get("revision") or "master"
+        res = None
         last_err = None
         for attempt in range(1, retries + 1):
             try:
-                r = subprocess.run(cmd, **_win_hidden())
-                if r.returncode == 0:
-                    ok = True
-                    break
-                last_err = f"退出码 {r.returncode}"
+                res = ms_resolve(source["repo"], rev, source, presets)
+                break
             except Exception as e:
-                last_err = str(e)
-            if attempt < retries:
-                time.sleep(3 * attempt)
-        if not ok:
-            return "failed", 0, f"魔搭下载失败: {last_err}"
+                last_err = e
+                if attempt < retries:
+                    time.sleep(3 * attempt)
+        if res is None:
+            return "failed", 0, f"魔搭解析失败: {type(last_err).__name__}: {last_err}"
 
-        files, total = [], 0
-        for p in sorted(d.rglob("*")):
-            if p.is_file() and p.name != STATE_NAME and not p.name.startswith(".____"):
-                rel = p.relative_to(d).as_posix()
-                sz = p.stat().st_size
-                files.append({"path": rel, "size": sz, "sha256": None})
-                total += sz
+        files = res["files"]
+        if not files:
+            return "failed", 0, "筛选规则未匹配到任何文件（检查 presets / include / match）"
+        expected = sum(int(f["size"]) for f in files)
+        need = expected if state == "ABSENT" else max(expected - actual, 0)
+        free = free_bytes(d if d.exists() else d.parent)
+        if free < need + min_free:
+            return "no_space", 0, (
+                f"磁盘空间不足：需要约 {fmt_gb(expected)} + 余量 {min_free / GB:.0f}G，"
+                f"当前剩余 {free / GB:.1f}G"
+            )
+
+        if getattr(args, "dry_run", False):
+            return "would", expected, f"将经魔搭下载 {len(files)} 文件 约 {fmt_gb(expected)}（rev {res['sha']}）"
+
+        d.mkdir(parents=True, exist_ok=True)
+        last_err = None
+        rem = partial_first(hf_missing(files, d), d)
+        aria_used = None
+        if rem:
+            for attempt in range(1, retries + 1):
+                aria_used = aria2_download_ms(source["repo"], res["sha"], rem, d, cfg)
+                if aria_used is None:
+                    break  # 没装 aria2 → 用魔搭官方 CLI 兜底
+                rem = hf_missing(files, d)
+                if not rem:
+                    break
+                if attempt < retries:
+                    time.sleep(5 * attempt)
+        if rem:
+            # 没装 aria2（或 aria2 未能补齐剩余文件）时用魔搭官方 CLI 兜底：按精确文件名下载
+            exe = Path(sys.executable).parent / ("modelscope.exe" if os.name == "nt" else "modelscope")
+            base = [str(exe)] if exe.exists() else [sys.executable, "-m", "modelscope.cli.cli"]
+            for attempt in range(1, retries + 1):
+                try:
+                    r = subprocess.run(
+                        base + ["download", source["repo"], "--local_dir", str(d),
+                                "--max-workers", str(workers)] + [f["path"] for f in rem],
+                        **_win_hidden(),
+                    )
+                    if r.returncode == 0:
+                        break
+                    last_err = f"退出码 {r.returncode}"
+                except Exception as e:
+                    last_err = e
+                if attempt < retries:
+                    time.sleep(3 * attempt)
+            rem = hf_missing(files, d)
+
+        missing_after = [f["path"] for f in rem]
+        if missing_after and last_err is not None and not aria_used:
+            return "failed", 0, f"魔搭下载失败: {last_err}"
         payload = {
             "schema": 1,
             "key": entry["key"],
@@ -710,15 +790,17 @@ def sync_source(entry: dict, source: dict, root: Path, presets: dict, cat: dict,
             "repo": source["repo"],
             "role": source.get("role"),
             "homepage": entry.get("homepage") or f"https://www.modelscope.cn/models/{source['repo']}",
-            "revision": source.get("revision") or "master",
-            "status": "complete",
+            "revision": res["sha"],
+            "status": "complete" if not missing_after else "incomplete",
             "downloaded_at": now_str(),
-            "total_bytes": total,
+            "total_bytes": expected,
             "files": files,
             "history": [],
         }
         write_marker(d, payload)
-        return "downloaded", total, f"完成 {len(files)} 文件 {fmt_gb(total)}"
+        if missing_after:
+            return "failed", expected, f"下载后校验发现 {len(missing_after)} 个文件缺失或大小不符"
+        return "downloaded", expected, f"完成 {len(files)} 文件 {fmt_gb(expected)}（魔搭 rev {res['sha']}）"
 
     return "failed", 0, f"未知来源类型: {site}"
 
@@ -1075,7 +1157,7 @@ def render_cut_readme(rec: dict, items: list) -> str:
         "",
         "1. 把本目录全部内容（`models/`、`index.yaml`、`README.md`、`SHA256SUMS`）整体拷到磁带（LTFS 挂载后直接复制，保持目录结构）。",
         "2. 在磁带副本上校验：进入该目录执行 `sha256sum -c SHA256SUMS`（Windows 可用 Git Bash / 7-Zip；"
-        "`site: modelscope` 的来源上游未提供 SHA256，只校验文件大小）。",
+        "早期用魔搭 CLI 下载的来源未带 SHA256，只校验文件大小；之后经 `archive.py` 从魔搭下载的已补上 SHA256）。",
         "3. 确认磁带可读后，可删除本目录以释放本地磁盘空间。",
         "4. 本卷来源已被标记为“已上磁带”，`archive.py sync` 不会再次下载它们。",
         "",

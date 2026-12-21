@@ -23,7 +23,7 @@ Adding a model, bumping a version or switching a quantization level is a one-fil
 - **Single source of truth** — `catalog.yaml` holds both the human-readable index (description, license, upstream repo, source role, tags) and the machine rules (presets, include globs, regex matches, size estimates, tiers).
 - **Tiered curation** — every entry has a tier (`1` lean, `2` recommended, `3` everything); `sync --tier N` collects tiers ≤ N. Filter further by category or explicit keys.
 - **Multiple quantization levels, within limits** — keep the original weights (BF16 / FP8) plus reasonable GGUF levels (Q8_0 / Q6_K / Q4_K_M). Extreme 1–3 bit quants are excluded by design.
-- **Resumable, multi-connection downloads** — Hugging Face sources go through `aria2c` (`-x 16 -s 16 -j 4`) with `.aria2` control files; ModelScope mirrors are fetched with the `modelscope` CLI; a `huggingface_hub.snapshot_download` fallback keeps things working without aria2.
+- **Resumable, multi-connection downloads** — Hugging Face and ModelScope sources both go through `aria2c` (`-x 16 -s 16 -j 4`) with `.aria2` control files. ModelScope files are fetched straight from the domestic CDN and never use the configured proxy; fallbacks are `huggingface_hub.snapshot_download` (HF) and the `modelscope download` CLI (ModelScope).
 - **Correct by construction** — partial files are never mistaken for complete ones; `_archive.json` is written only after every file is in place; a single-instance lock stops two syncs at once; after a restart the partially-downloaded shards are resumed *first*.
 - **Disk guardrails** — a configurable free-space reserve (`min_free_gb`). Any source whose estimated size + reserve exceeds free space is skipped (`no_space`) instead of filling the disk; the watchdog resumes automatically once space is freed.
 - **Local web dashboard** — `archive.py ui` serves a stdlib-only page at <http://127.0.0.1:8765>: live speed curve, per-shard progress and ETA, current stage, tier progress, queue, event log and a searchable catalog. Restart the sync or switch tiers from the browser.
@@ -131,7 +131,7 @@ Top-level keys:
 | Field | Description |
 |---|---|
 | `id` | Source short name, also the local sub-directory name (`original`, `gguf`, …). |
-| `site` | `hf` = Hugging Face, `modelscope` = ModelScope mirror (used for gated repos). |
+| `site` | `hf` = Hugging Face, `modelscope` = ModelScope (domestic CDN, no proxy; supports `presets`/`include`/`match`, or whole-repo when no filter is given). |
 | `repo` | Repository id, e.g. `Qwen/Qwen3.8-27B`. |
 | `role` | Human note about what this source contains. |
 | `presets` | Glob groups from the top-level `presets` (e.g. `[original]`). |
@@ -199,6 +199,10 @@ Repositories marked *gated* on Hugging Face (login / agreement required) are not
 
 - **ModelScope mirrors** (`site: modelscope`) — FLUX.1/2, SD3/SD3.5, SDXL, LTX-2.5, SAM3, Stable Audio Open, pyannote, EmbeddingGemma-300m, and the Llama 3.1-8B / 3.3-70B / 4-Scout originals;
 - **open community GGUF repos** (`site: hf`) — e.g. TheBloke / unsloth quantizations.
+
+## ModelScope as a domestic source
+
+ModelScope carries same-named or official mirrors of nearly every repository in this catalog. Each still-pending source was compared file-by-file against Hugging Face (paths, sizes, SHA-256) and switched to `site: modelscope` where it matched, so downloads come straight from the domestic CDN (measured ~60 MB/s here) and spend no proxy traffic. Small known deltas are noted inline in `catalog.yaml`: ModelScope adds its own `configuration.json`, DeepSeek-R1/V3 and Wan2.2 carry slightly different config/code files, and MiniCPM-V lacks two `.eval_results/*.yaml` files. The ModelScope API exposes a SHA-256 for every file, so `_archive.json` and `verify --hash` cover ModelScope sources too.
 
 ## Reliability: resume, locks and the watchdog
 

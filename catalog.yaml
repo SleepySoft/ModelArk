@@ -16,7 +16,8 @@
 #   about        这是什么、为什么值得收进档案馆
 #   sources      下载来源列表（一个重要模型可以既有"原版"又有"GGUF 量化"等多个来源）
 #       id         来源短名，也是该来源的本地子目录名
-#       site       hf = HuggingFace， modelscope = 魔搭（用于 HF 受限模型的镜像）
+#       site       hf = HuggingFace（境外，依赖代理/直连）， modelscope = 魔搭（国内直连、不耗代理流量；
+#                  支持 presets/include/match 与整仓下载，并校验文件大小+SHA256）
 #       repo       仓库 ID，如 Qwen/Qwen3.8-27B
 #       role       这个来源装的是什么（会显示在索引里）
 #       presets    使用顶部 presets 里定义的通配符组（如 [original]）
@@ -285,7 +286,7 @@ models:
         match: '^(Q8_0|UD-Q6_K_XL)/|^mmproj-BF16\.gguf$'
         approx_gb: 333.6
       - id: original
-        site: hf
+        site: modelscope
         repo: Qwen/Qwen3.8-Flash-Next
         role: 原版权重（选配，约 335G）
         presets: [original]
@@ -303,13 +304,13 @@ models:
       上游 12-14 还有更新快照，可改 repo 替换。默认收原版 + UD-Q4_K_XL 两档。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: deepseek-ai/DeepSeek-V4.1-Flash-1017
         role: 原版 FP8 权重（母本）
         presets: [original]
         approx_gb: 475.3
       - id: gguf
-        site: hf
+        site: modelscope
         repo: unsloth/DeepSeek-V4.1-Flash-1017-GGUF
         role: GGUF 量化 UD-Q4_K_XL（含 mmproj）
         match: '^UD-Q4_K_XL/|^mmproj-BF16\.gguf$'
@@ -325,13 +326,13 @@ models:
       智谱 2026-08 GLM-5.3 的轻量 MoE 版本，主打 Agent 编程，热度与下载量都很高，是 GLM 系 2026 年的主力开源权重。
     sources:
       - id: original
-        site: hf
-        repo: zai-org/GLM-5.3-Flash
+        site: modelscope
+        repo: ZhipuAI/GLM-5.3-Flash
         role: 原版 FP8 权重（母本）
         presets: [original]
         approx_gb: 305.8
       - id: gguf
-        site: hf
+        site: modelscope
         repo: unsloth/GLM-5.3-Flash-GGUF
         role: GGUF 量化 UD-Q4_K_XL / UD-Q6_K_XL，含 mmproj
         match: '^(UD-Q4_K_XL|UD-Q6_K_XL)/|^mmproj-BF16\.gguf$'
@@ -348,14 +349,14 @@ models:
       默认收 GGUF 的 UD-Q4_K_M 与 UD-Q6_K 两档，原版仓库为选配。
     sources:
       - id: gguf
-        site: hf
+        site: modelscope
         repo: unsloth/MiniMax-M3-GGUF
         role: GGUF 量化 UD-Q4_K_M / UD-Q6_K
         match: '^(UD-Q4_K_M|UD-Q6_K)/'
         approx_gb: 577.6
       - id: original
-        site: hf
-        repo: MiniMaxAI/MiniMax-M3
+        site: modelscope
+        repo: MiniMax/MiniMax-M3
         role: 原版 FP8 权重（选配，约 795G）
         presets: [original]
         approx_gb: 795.5
@@ -371,8 +372,8 @@ models:
       智谱 2026-08 的 GLM-5.3 旗舰（753B MoE，agentic coding 能力突出），自定义许可，原始 FP8 级权重约 704GB。
     sources:
       - id: original
-        site: hf
-        repo: zai-org/GLM-5.3
+        site: modelscope
+        repo: ZhipuAI/GLM-5.3
         role: 原版 FP8 权重（母本）
         presets: [original]
         approx_gb: 703.8
@@ -387,8 +388,8 @@ models:
       智谱 2026-06 的 GLM-5.2 旗舰（仓库约 1.4TB），开源许可较友好但体量巨大，仅全量档收录。
     sources:
       - id: original
-        site: hf
-        repo: zai-org/GLM-5.2
+        site: modelscope
+        repo: ZhipuAI/GLM-5.2
         role: 原版权重（母本）
         presets: [original]
         approx_gb: 1403.2
@@ -403,7 +404,7 @@ models:
       DeepSeek 2026-04 的 V4-Pro 旗舰：1.6T 总参 / 49B 激活 MoE、1M 上下文、MIT 许可，支持非思考/高思考/极限思考三种模式。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: deepseek-ai/DeepSeek-V4-Pro
         role: 原版权重（母本）
         presets: [original]
@@ -419,7 +420,7 @@ models:
       月之暗面 2026-06 的万亿级 MoE 旗舰，2026 年最强开源模型梯队；另有 2026-11 的 K3.1-Pro 更新版可替换 repo。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: moonshotai/Kimi-K3
         role: 原版权重（母本）
         presets: [original]
@@ -435,8 +436,8 @@ models:
       MiniMax M3 家族的 2026-10 轻量更新版（仓库 235GB），全量档收录。
     sources:
       - id: original
-        site: hf
-        repo: MiniMaxAI/MiniMax-M3.1-Flash
+        site: modelscope
+        repo: MiniMax/MiniMax-M3.1-Flash
         role: 原版权重（母本）
         presets: [original]
         approx_gb: 235.1
@@ -451,7 +452,7 @@ models:
       小米 2026-09 的 MiMo-V2.6-Pro-RL（约 1.02T 总参 / 42B 激活，MIT），10 月开源榜前列的国产旗舰。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: XiaomiMiMo/MiMo-V2.6-Pro-RL
         role: 原版权重（母本）
         presets: [original]
@@ -467,7 +468,7 @@ models:
       MiMo-V2.6 系列的 Flash 轻量版（2026-09，仓库 166GB），性价比路线，全量档收录。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: XiaomiMiMo/MiMo-V2.6-Flash-RL
         role: 原版权重（母本）
         presets: [original]
@@ -483,7 +484,7 @@ models:
       Mistral AI 2026-09 的 Mistral-Large-4，1T 总参 / 52B 激活 MoE，欧洲开源旗舰代表。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: mistralai/Mistral-Large-4-1T-A52B
         role: 原版权重（母本）
         presets: [original]
@@ -703,7 +704,7 @@ models:
       Qwen2.5-72B-Instruct（2024-09），2024 年中文开源天花板之一，Llama-3.3-70B 的直接对手。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: Qwen/Qwen2.5-72B-Instruct
         role: 原版 BF16 权重
         presets: [original]
@@ -719,7 +720,7 @@ models:
       Mistral AI 2023-12 的 Mixtral-8x7B-Instruct-v0.1，首个广泛流行的开源 MoE（8×7B），MoE 浪潮的起点。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: mistralai/Mixtral-8x7B-Instruct-v0.1
         role: 原版权重（safetensors，约 87G）
         presets: [original]
@@ -735,7 +736,7 @@ models:
       Meta 2024-12 Llama-3.3-70B-Instruct（70B 稠密）；原版需授权，改为"魔搭镜像原版 + unsloth GGUF（Q4_K_M / Q8_0）"。
     sources:
       - id: gguf
-        site: hf
+        site: modelscope
         repo: unsloth/Llama-3.3-70B-Instruct-GGUF
         role: GGUF 量化 Q4_K_M / Q8_0
         match: '^Llama-3\.3-70B-Instruct-Q4_K_M\.gguf$|^Llama-3\.3-70B-Instruct-Q8_0/'
@@ -758,8 +759,8 @@ models:
       全球影响力最大的一次中国开源发布。
     sources:
       - id: original
-        site: hf
-        repo: deepseek-ai/DeepSeek-R1
+        site: modelscope
+        repo: deepseek-ai/DeepSeek-R1   # 魔搭官方同步；权重与 HF 比特一致（SHA256 相同），config.json / modeling_deepseek.py / configuration_deepseek.py 为魔搭版（与 HF 略有差异）
         role: 原版 FP8 权重（母本）
         presets: [original]
         approx_gb: 641.3
@@ -774,8 +775,8 @@ models:
       DeepSeek 2024-12 的 DeepSeek-V3（671B / 37B，MIT），MLA + 无辅助损失负载均衡 MoE 架构的代表作。
     sources:
       - id: original
-        site: hf
-        repo: deepseek-ai/DeepSeek-V3
+        site: modelscope
+        repo: deepseek-ai/DeepSeek-V3   # 魔搭官方同步；权重与 HF 比特一致（SHA256 相同），config.json / modeling_deepseek.py / configuration_deepseek.py 为魔搭版（与 HF 略有差异）
         role: 原版 FP8 权重（母本）
         presets: [original]
         approx_gb: 641.3
@@ -806,7 +807,7 @@ models:
       BigScience 2022 的 BLOOM 176B，最早的多语言开源百亿级大模型之一，历史意义大于实用价值，仅全量档收录。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: bigscience/bloom
         role: 原版权重（safetensors）
         presets: [original]
@@ -951,7 +952,7 @@ models:
       Qwen 2025-08 的 Qwen-Image（20B MMDiT），中文文字渲染与复杂排版能力突出的开源图像模型。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: Qwen/Qwen-Image
         role: 原版权重（Diffusers 布局，safetensors）
         presets: [original]
@@ -967,7 +968,7 @@ models:
       Qwen 2025-08 的指令式图像编辑模型（Qwen-Image 的编辑分支），开源改图代表。
     sources:
       - id: original
-        site: hf
+        site: modelscope
         repo: Qwen/Qwen-Image-Edit
         role: 原版权重（Diffusers 布局，safetensors）
         presets: [original]
@@ -1019,8 +1020,8 @@ models:
       阿里 Wan2.2 图生视频 A14B（双专家 MoE），高质量开源视频生成主力模型。
     sources:
       - id: original
-        site: hf
-        repo: Wan-AI/Wan2.2-I2V-A14B
+        site: modelscope
+        repo: Wan-AI/Wan2.2-I2V-A14B   # 魔搭官方同步；权重与 HF 比特一致（SHA256 相同），configuration.json 为魔搭版（与 HF 略有差异）
         role: 原版权重 + 配置（含 .pth 组件）
         presets: [original]
         include: ["*.pth", "*.pt"]
@@ -1036,8 +1037,8 @@ models:
       阿里 Wan2.2 文生视频 A14B（双专家 MoE），开源文生视频的高质量代表。
     sources:
       - id: original
-        site: hf
-        repo: Wan-AI/Wan2.2-T2V-A14B
+        site: modelscope
+        repo: Wan-AI/Wan2.2-T2V-A14B   # 魔搭官方同步；权重与 HF 比特一致（SHA256 相同），configuration.json 为魔搭版（与 HF 略有差异）
         role: 原版权重 + 配置（含 .pth 组件）
         presets: [original]
         include: ["*.pth", "*.pt"]
@@ -1053,8 +1054,8 @@ models:
       腾讯 2024-12 的 HunyuanVideo，13B 开源文生视频模型，国产视频生成模型的里程碑。
     sources:
       - id: original
-        site: hf
-        repo: tencent/HunyuanVideo
+        site: modelscope
+        repo: AI-ModelScope/HunyuanVideo   # 魔搭社区镜像（AI-ModelScope 维护），文件与 HF 大小+SHA256 一致
         role: 原版 .pt 权重 + 配置
         include: ["*.pt", "*.json", "*.txt", "*.yaml", "*.model"]
         approx_gb: 37.1
@@ -1084,8 +1085,8 @@ models:
       MiniMax 2026-07 的 MiniMax-H3，图/文生视频旗舰开放权重（仓库约 464GB），2026 年最热开源视频模型。
     sources:
       - id: original
-        site: hf
-        repo: MiniMaxAI/MiniMax-H3
+        site: modelscope
+        repo: MiniMax/MiniMax-H3
         role: 原版权重（母本）
         presets: [original]
         approx_gb: 464.2
@@ -1201,8 +1202,8 @@ models:
       MiniMax 2026-08 的 MiniMax-Music3，开源音乐生成模型（仓库约 53G，含 .pth 组件与 safetensors）。
     sources:
       - id: original
-        site: hf
-        repo: MiniMaxAI/MiniMax-Music3
+        site: modelscope
+        repo: MiniMax/MiniMax-Music3
         role: 原版权重 + 配置（含 .pth 组件）
         presets: [original]
         include: ["*.pth"]
@@ -1448,8 +1449,8 @@ models:
       面壁智能 2026-10 的 MiniCPM-V 4.7（35B 总参 / 3B 激活稀疏 MoE），端侧多模态旗舰。
     sources:
       - id: original
-        site: hf
-        repo: openbmb/MiniCPM-V-4.7-35B-A3B
+        site: modelscope
+        repo: openbmb/MiniCPM-V-4.7-35B-A3B   # 魔搭同步；权重/配置与 HF 一致，缺 .eval_results/ 下 2 个评测 yaml
         role: 原版权重 + 配置
         presets: [original]
         approx_gb: 65.6
