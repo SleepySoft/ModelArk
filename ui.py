@@ -246,6 +246,19 @@ def watchdog_loop(monitor: "Monitor"):
             except Exception:
                 continue
             if not pid or not ark.pid_alive(pid):
+                # 锁里的 pid 已经死了：上一轮 sync 是被外部干掉的（正常跑完会释放锁）。
+                # 以前这里直接 continue —— 陈旧锁一直挂在那儿，看门狗从此什么都不做，
+                # 结果就是「夜里被杀 → 挂到早上」。现在自动清锁续下；10 分钟内只拉起一次，防止重启风暴。
+                last_ts = float((monitor.last_action or {}).get("ts") or 0)
+                if time.time() - last_ts >= 600:
+                    logfile = _latest_sync_log(reports)
+                    if logfile is not None:
+                        try:
+                            restart_sync(monitor, tier=_tier_from_log(logfile),
+                                         reason=f"看门狗（sync 进程 {pid or '?'} 已不在，自动续下）")
+                        except Exception as ex:
+                            monitor.last_action = {"ts": time.time(),
+                                                   "text": f"看门狗自动续下失败: {type(ex).__name__}: {ex}"}
                 continue
             # 锁刚写入（<120 秒）：可能刚启动或正在执行 cut，先不动
             try:
