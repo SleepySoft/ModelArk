@@ -505,14 +505,16 @@ def partial_first(rem, d: Path):
     return sorted(rem, key=key)
 
 
-def _aria2_download(items, d: Path, cfg: dict, use_proxy: bool = True):
-    """items: [(url, 相对路径)]。用 aria2c 多连接下载。返回 aria2 路径（None 表示不可用）。"""
+def _aria2_download(items, d: Path, cfg: dict, use_proxy: bool = True, jobs: int | None = None):
+    """items: [(url, 相对路径)]。用 aria2c 多连接下载。返回 aria2 路径（None 表示不可用）。
+    jobs 不为 None 时覆盖 settings.aria2_jobs（同时下载的文件数）。"""
     aria = find_aria2(cfg)
     if not aria:
         return None
     conn = int(cfg.get("aria2_connections", 16))
     split = int(cfg.get("aria2_split", conn))
-    jobs = int(cfg.get("aria2_jobs", 4))
+    if jobs is None:
+        jobs = int(cfg.get("aria2_jobs", 4))
     lines = []
     for url, rel in items:
         (d / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -559,11 +561,13 @@ def aria2_download_hf(repo: str, sha: str, files, d: Path, cfg: dict):
 
 def aria2_download_ms(repo: str, revision: str, files, d: Path, cfg: dict):
     """魔搭文件直接用 https://modelscope.cn/models/<repo>/resolve/<rev>/<path>（302 到国内 CDN）。
-    魔搭是国内源，刻意不走 settings.proxy（省代理流量）。"""
+    魔搭是国内源，刻意不走 settings.proxy（省代理流量）。
+    并发文件数固定为 1（-j 1）：实测魔搭 CDN 对"单文件 × 16 连接"能稳定给 ~50-65MB/s，
+    但同时开 4 个文件 × 16 连接（64 条连接）时会被限到每连接几 KB/s，触发 Too slow 死循环。"""
     ep = ms_endpoint(cfg)
     rev = quote(str(revision or "master"), safe="")
     items = [(f"{ep}/models/{repo}/resolve/{rev}/{quote(f['path'])}", f["path"]) for f in files]
-    return _aria2_download(items, d, cfg, use_proxy=False)
+    return _aria2_download(items, d, cfg, use_proxy=False, jobs=1)
 
 
 # --------------------------------------------------------------------------- #
