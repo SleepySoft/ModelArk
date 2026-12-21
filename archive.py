@@ -1203,7 +1203,15 @@ def cmd_sync(cat: dict, args) -> int:
 
 
 def _run_sync(cat: dict, args, root: Path, presets: dict, entries: list, dry: bool) -> int:
-    print(f"{'[演练 plan]' if dry else '[执行 sync]'} 存档根目录: {root}；条目 {len(entries)} 个；时间 {now_str()}")
+    scope = []
+    if getattr(args, "tier", None):
+        scope.append(f"档位≤{args.tier}")
+    if getattr(args, "category", None):
+        scope.append(f"分类={args.category}")
+    if getattr(args, "only", None):
+        scope.append(f"仅={args.only}")
+    scope_s = ("；筛选: " + ", ".join(scope)) if scope else ""
+    print(f"{'[演练 plan]' if dry else '[执行 sync]'} 存档根目录: {root}；条目 {len(entries)} 个{scope_s}；时间 {now_str()}")
     stats = {}
     failed = []
     interrupted = False

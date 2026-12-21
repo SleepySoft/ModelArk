@@ -99,6 +99,22 @@ def _tier_from_log(logfile: Path | None) -> int:
     return 1
 
 
+def _scope_from_log(logfile: Path | None):
+    """从日志首行读本轮 sync 的筛选条件（档位 / 分类）。老日志没有筛选信息时退化为 (档位, None)。"""
+    tier = _tier_from_log(logfile)
+    cat_filter = None
+    if logfile is not None:
+        try:
+            with open(logfile, "r", encoding="utf-8", errors="ignore") as f:
+                head = f.read(4000)
+            m = re.search(r"分类=([A-Za-z0-9_\-]+)", head)
+            if m:
+                cat_filter = m.group(1)
+        except OSError:
+            pass
+    return tier, cat_filter
+
+
 STAGE_RX = re.compile(r"^\[(开始|跳过|完成|失败|更新|空间|磁带|选配)\]\s+(\S+)")
 
 
@@ -119,12 +135,17 @@ def _current_stage(logfile: Path | None):
     return cur
 
 
-def restart_sync(monitor: "Monitor", tier: int | None = None, reason: str = "手动点击") -> dict:
-    """停掉当前 sync/aria2 并用全新连接重启（换节点后让下载立即恢复）。已有的 .aria2 分片保留，自动续传。"""
+def restart_sync(monitor: "Monitor", tier: int | None = None, category: str | None = None,
+                 reason: str = "手动点击") -> dict:
+    """停掉当前 sync/aria2 并用全新连接重启（换节点后让下载立即恢复）。已有的 .aria2 分片保留，自动续传。
+    重启时沿用最近一轮日志开头的筛选条件（例如 tier4 的 --category uncensored），否则会退化成整档下载。"""
     reports = ark.reports_dir(monitor.cat)
     last = _latest_sync_log(reports)
+    log_tier, log_cat = _scope_from_log(last)
     if tier is None:
-        tier = _tier_from_log(last)
+        tier = log_tier
+    if category is None and int(tier) == int(log_tier):
+        category = log_cat
     # 先只杀 sync 的 Python 进程：aria2 通过 --stop-with-process 感知父进程退出后会自己收尾并保存 .aria2 断点；
     # 直接 force-kill aria2 会丢掉自上次自动保存以来最多 10 秒的进度。之后再兜底清理残留。
     ps = (
@@ -161,18 +182,22 @@ def restart_sync(monitor: "Monitor", tier: int | None = None, reason: str = "手
         flags |= getattr(subprocess, name, 0)
     fo = open(out, "wb")
     fe = open(err, "wb")
+    cmd = [sys.executable, str(HERE / "archive.py"), "sync", "--tier", str(tier)]
+    if category:
+        cmd += ["--category", str(category)]
     try:
         p = subprocess.Popen(
-            [sys.executable, str(HERE / "archive.py"), "sync", "--tier", str(tier)],
+            cmd,
             cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=fo, stderr=fe,
             creationflags=flags, close_fds=True,
         )
     finally:
         fo.close()
         fe.close()
-    msg = f"{reason}：已重启 sync --tier {tier}（PID {p.pid}，日志 {cand}）"
+    scope_txt = f"--tier {tier}" + (f" --category {category}" if category else "")
+    msg = f"{reason}：已重启 sync {scope_txt}（PID {p.pid}，日志 {cand}）"
     monitor.last_action = {"ts": time.time(), "text": msg}
-    return {"ok": True, "pid": p.pid, "tier": tier, "log": cand, "message": msg}
+    return {"ok": True, "pid": p.pid, "tier": tier, "category": category, "log": cand, "message": msg}
 
 
 def _run_ended_with_no_space(logfile: Path) -> bool:
@@ -323,7 +348,11 @@ class Monitor:
         # 档位汇总
         tiers = []
         for T in (1, 2, 3, 4):
-            sub = [r for r in rows if r["tier"] <= T and not r["optional"]]
+            # 1–3 档是累进关系（tier ≤ T）；4 档（破甲）是独立分类，只统计 tier == 4
+            if T == 4:
+                sub = [r for r in rows if r["tier"] == 4 and not r["optional"]]
+            else:
+                sub = [r for r in rows if r["tier"] <= T and not r["optional"]]
             est = sum(r["approx_gb"] for r in sub)
             done_est = sum(r["approx_gb"] for r in sub if r["state"] in DONE)
             done_src = sum(1 for r in sub if r["state"] in DONE)
@@ -341,10 +370,11 @@ class Monitor:
 
         # 排队（未完成的来源，按清单顺序；只列当前 sync 档位真正会下载的来源）
         _lf = _latest_sync_log(ark.reports_dir(cat))
-        run_tier = _tier_from_log(_lf) if _lf is not None else 1
+        run_tier, run_cat = _scope_from_log(_lf) if _lf is not None else (1, None)
         queue = []
         for r in rows:
-            if r["tier"] <= run_tier and r["state"] not in DONE and not r["optional"]:
+            if (r["tier"] <= run_tier and (not run_cat or r["category"] == run_cat)
+                    and r["state"] not in DONE and not r["optional"]):
                 queue.append({
                     "key": r["key"], "name": r["name"], "source": r["source"], "category": r["category"],
                     "tier": r["tier"], "approx_gb": round(r["approx_gb"], 2), "repo": r["repo"],
@@ -467,6 +497,7 @@ class Monitor:
             "queue": queue[:15],
             "queue_total": len(queue),
             "run_tier": run_tier,
+            "run_category": run_cat,
             "events": events,
             "history": self.history[-300:],
         }
@@ -829,7 +860,7 @@ function render(){
   $('tiers').innerHTML = s.tiers.map(t=>`
     <div style="margin:6px 0 12px">
       <div style="display:flex;justify-content:space-between;font-size:13px">
-        <span>${['','① 精简档（tier ≤ 1）','② 推荐档（tier ≤ 2）','③ 全量档（tier ≤ 3）','④ 破甲档（tier ≤ 4）'][t.tier]}${t.tier === rt ? ' <span class="tag ok">当前 sync</span>' : ''}</span>
+        <span>${['','① 精简档（tier ≤ 1）','② 推荐档（tier ≤ 2）','③ 全量档（tier ≤ 3）','④ 破甲档（仅 tier = 4，独立）'][t.tier]}${t.tier === rt ? ' <span class="tag ok">当前 sync</span>' : ''}</span>
         <span class="small">${t.done_sources}/${t.sources} 来源 · ${fmtGB(t.done_gb)} / 约 ${fmtGB(t.est_gb)} GB · ${t.pct}%</span>
       </div>
       <div class="bar"><i class="done" style="width:${Math.min(100,t.pct)}%"></i></div>
@@ -844,7 +875,7 @@ function render(){
 
   // ---- 队列 ----
   const qt = $('queueTitle');
-  if(qt) qt.textContent = `接下来要下的（档位 ≤${s.run_tier || 1} · 按清单顺序）`;
+  if(qt) qt.textContent = `接下来要下的（档位 ≤${s.run_tier || 1}${s.run_category ? ' · 分类 ' + s.run_category : ''} · 按清单顺序）`;
   $('queue').innerHTML = (s.queue.length ? s.queue.map(q=>`
     <div class="row">
       <span>${tierTag(q.tier)} <b>${esc(q.key)}</b> <span class="tag no">${esc(q.source)}</span>
@@ -987,7 +1018,9 @@ def make_handler(monitor: Monitor):
                         except Exception:
                             payload = {}
                     tier = payload.get("tier")
-                    res = restart_sync(monitor, tier=int(tier) if tier else None, reason="手动点击")
+                    category = payload.get("category")
+                    res = restart_sync(monitor, tier=int(tier) if tier else None,
+                                       category=category or None, reason="手动点击")
                     self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"),
                                "application/json; charset=utf-8")
                 else:
