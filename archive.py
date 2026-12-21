@@ -506,7 +506,8 @@ def partial_first(rem, d: Path):
 
 
 def _aria2_download(items, d: Path, cfg: dict, use_proxy: bool = True, jobs: int | None = None):
-    """items: [(url, 相对路径)]。用 aria2c 多连接下载。返回 aria2 路径（None 表示不可用）。
+    """items: [(url, 相对路径)]。用 aria2c 多连接下载（只给 HuggingFace 来源用；魔搭走
+    ms_chunk_download 的分块短连接方案）。返回 aria2 路径（None 表示不可用）。
     jobs 不为 None 时覆盖 settings.aria2_jobs（同时下载的文件数）。"""
     aria = find_aria2(cfg)
     if not aria:
@@ -530,7 +531,7 @@ def _aria2_download(items, d: Path, cfg: dict, use_proxy: bool = True, jobs: int
         "--file-allocation=none",
         "--max-tries=10", "--retry-wait=3",
         "--connect-timeout=15", "--timeout=30",
-        # 连接卡死降到极低速度时主动掐断重连（CDN 偶发个别连接 0B/s 挂死）
+        # 连接卡死降到极低速度时主动掐断重连（HF 偶发个别连接 0B/s 挂死）
         "--lowest-speed-limit=10K",
         # 每 5 秒打一次进度摘要，监控台（ui.py 解析 [##...] 行）才能在下载途中实时显示进度/速度
         "--summary-interval=5", "--console-log-level=error", "--download-result=hide",
@@ -559,15 +560,185 @@ def aria2_download_hf(repo: str, sha: str, files, d: Path, cfg: dict):
     return _aria2_download(items, d, cfg, use_proxy=True)
 
 
-def aria2_download_ms(repo: str, revision: str, files, d: Path, cfg: dict):
-    """魔搭文件直接用 https://modelscope.cn/models/<repo>/resolve/<rev>/<path>（302 到国内 CDN）。
-    魔搭是国内源，刻意不走 settings.proxy（省代理流量）。
-    并发文件数固定为 1（-j 1）：实测魔搭 CDN 对"单文件 × 16 连接"能稳定给 ~50-65MB/s，
-    但同时开 4 个文件 × 16 连接（64 条连接）时会被限到每连接几 KB/s，触发 Too slow 死循环。"""
-    ep = ms_endpoint(cfg)
+# ---------- 魔搭分块并发下载（绕开 CDN 的单连接限速） ----------
+# 实测魔搭 CDN：一条连接前 ~几百 MB 能给 30~40MB/s，之后会被限到几 KB/s；aria2 的多连接是"长连接"，
+# 跑到额度就整体卡死（开 --lowest-speed-limit 掐断还会把 aria2 挂住成僵尸）。这里改成把文件切成
+# 256MiB 的段，每段用一条全新的短连接（curl Range 请求）拉，6 段并行：每条连接都在额度内，稳定满速。
+MS_CHUNK_BYTES = 256 * 1024 * 1024
+MS_CHUNK_CONNS = 6
+
+
+def _curl_path():
+    if os.name == "nt":
+        p = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+        if p.exists():
+            return str(p)
+    return shutil.which("curl")
+
+
+def _ms_fetch_chunk(curl: str, url: str, start: int, end: int, part: Path, tries: int = 4) -> bool:
+    """拉 [start, end] 这一段到 part。低速（<300KB/s 持续 15 秒，多半是这条连接被 CDN 限速了）
+    或出错就断开换新连接重来。"""
+    want = end - start + 1
+    tmp = part.with_name(part.name + ".tmp")
+    for attempt in range(1, tries + 1):
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        cmd = [curl, "-sS", "-L", "--fail", "-r", f"{start}-{end}", "-o", str(tmp),
+               "--connect-timeout", "20", "--speed-limit", "300000", "--speed-time", "15", url]
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception:
+            pass
+        if tmp.exists() and tmp.stat().st_size == want:
+            try:
+                tmp.replace(part)
+                return True
+            except OSError:
+                pass
+        time.sleep(min(2 * attempt, 6))
+    return False
+
+
+def _bin_h(n: float) -> str:
+    """aria2 风格的二进制大小写法（6.5GiB / 234MiB / 0B），供监控台正则解析。"""
+    if n < 1024:
+        return f"{int(n)}B"
+    for unit in ("KiB", "MiB", "GiB", "TiB"):
+        n /= 1024.0
+        if n < 1024 or unit == "TiB":
+            return f"{n:.1f}{unit}"
+    return f"{n:.1f}TiB"
+
+
+def _ms_emit_progress(jid: str, final: Path, done: float, total: int, nconn: int, dl: float, t0: float):
+    """按 ui.py 认识的 aria2 摘要格式打印，监控台的"当前任务/速度"照常显示。"""
+    pct = int(done * 100 / total) if total else 0
+    left = max(total - done, 0)
+    if dl > 0:
+        eta_s = int(left / dl)
+        eta = f"{eta_s // 3600:02d}h{eta_s % 3600 // 60:02d}m{eta_s % 60:02d}s"
+    else:
+        eta = "unknown"
+    sp = f"{dl / 1048576:.1f}MiB" if dl > 0 else "0B"
+    print(f"\n *** Download Progress Summary as of {time.strftime('%a %b %d %H:%M:%S %Y')} *** ")
+    print("=" * 79)
+    print(f"[#{jid} {_bin_h(done)}/{_bin_h(total)}({pct}%) CN:{nconn} DL:{sp} ETA:{eta}]")
+    print(f"FILE: {str(final).replace(os.sep, '/')}")
+    print("-" * 79, flush=True)
+
+
+def ms_chunk_download(repo: str, revision: str, files, d: Path, cfg: dict | None = None,
+                      chunk: int = MS_CHUNK_BYTES, conns: int = MS_CHUNK_CONNS):
+    """把 files 逐个下载到 d/<path>。返回 curl 路径（None 表示没有 curl，调用方改用魔搭 CLI）。
+    断点续传：每段下好就落成 .chunks/<name>.<idx>.part，重跑自动跳过已完成的段；
+    段齐了按顺序拼成 <name>.msasm 再原子改名成正式文件（拼完删掉段文件）。"""
+    curl = _curl_path()
+    if not curl:
+        return None
+    from concurrent.futures import ThreadPoolExecutor
+
+    ep = ms_endpoint(cfg or {})
     rev = quote(str(revision or "master"), safe="")
-    items = [(f"{ep}/models/{repo}/resolve/{rev}/{quote(f['path'])}", f["path"]) for f in files]
-    return _aria2_download(items, d, cfg, use_proxy=False, jobs=1)
+    cdir = d / ".chunks"
+    cdir.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        rel, size = f["path"], int(f["size"])
+        final = d / rel
+        final.parent.mkdir(parents=True, exist_ok=True)
+        tag = hashlib.md5(rel.encode("utf-8")).hexdigest()[:10]
+
+        # aria2 时代留下的半成品/控制文件：分块下载不认它（没有控制文件就接不上），删掉重下
+        if final.exists():
+            try:
+                final.unlink()
+            except OSError:
+                print(f"[跳过] {rel} 被残留进程锁着删不掉，先下后面的文件", flush=True)
+                continue
+        ctl = final.with_name(final.name + ".aria2")
+        if ctl.exists():
+            try:
+                ctl.unlink()
+            except OSError:
+                pass
+
+        n = (size + chunk - 1) // chunk if size else 1
+        parts = [cdir / f"{tag}.{i:05d}.part" for i in range(n)]
+        todo = [i for i in range(n) if not (parts[i].exists() and parts[i].stat().st_size == min(chunk, size - i * chunk))]
+        url = f"{ep}/models/{repo}/resolve/{rev}/{quote(rel)}"
+        print(f"  · {rel}: {_bin_h(size)}，{n} 段 × {_bin_h(chunk)}，已完成 {n - len(todo)} 段，待下 {len(todo)} 段，{conns} 并发",
+              flush=True)
+        jid = tag[:6]
+
+        def seg(i: int) -> bool:
+            start = i * chunk
+            end = min(start + chunk, size) - 1
+            return _ms_fetch_chunk(curl, url, start, end, parts[i])
+
+        def done_bytes() -> int:
+            tot = 0
+            for p in parts:
+                try:
+                    tot += p.stat().st_size
+                except OSError:
+                    pass
+            return tot
+
+        ok = True
+        if todo:
+            with ThreadPoolExecutor(max_workers=max(1, conns)) as ex:
+                futs = [ex.submit(seg, i) for i in todo]
+                t0, last_t, last_b = time.time(), time.time(), done_bytes()
+                while any(not fu.done() for fu in futs):
+                    time.sleep(5)
+                    b = done_bytes()
+                    now = time.time()
+                    dl = max(b - last_b, 0) / max(now - last_t, 1e-6)
+                    _ms_emit_progress(jid, final, b, size, conns, dl, t0)
+                    last_t, last_b = now, b
+                res = [fu.result() for fu in futs]
+                ok = all(res)
+                if not ok:
+                    bad = sum(1 for r in res if not r)
+                    print(f"  ! {rel}: {bad} 段失败（已下好的段保留，重试会接着下）", flush=True)
+        if not ok:
+            continue
+
+        # 段齐了 → 拼装 → 原子改名
+        asm = final.with_name(final.name + ".msasm")
+        try:
+            with open(asm, "wb") as out:
+                tlast = time.time()
+                for i, p in enumerate(parts):
+                    with open(p, "rb") as src:
+                        shutil.copyfileobj(src, out, 16 * 1024 * 1024)
+                    # 大文件拼装要几十秒~几分钟：定期打一行心跳，免得看门狗把"日志沉默"当成卡死
+                    if time.time() - tlast >= 20:
+                        print(f"  拼装 {rel}: {i + 1}/{len(parts)} 段", flush=True)
+                        tlast = time.time()
+            os.replace(asm, final)
+        except OSError as e:
+            print(f"  ! {rel}: 拼装失败: {e}", flush=True)
+            try:
+                asm.unlink()
+            except OSError:
+                pass
+            continue
+        for p in parts:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        print(f"  ✔ {rel} 下载完成（{_bin_h(final.stat().st_size)}）", flush=True)
+
+    try:
+        cdir.rmdir()
+    except OSError:
+        pass
+    return curl
 
 
 # --------------------------------------------------------------------------- #
@@ -749,19 +920,19 @@ def sync_source(entry: dict, source: dict, root: Path, presets: dict, cat: dict,
         d.mkdir(parents=True, exist_ok=True)
         last_err = None
         rem = partial_first(hf_missing(files, d), d)
-        aria_used = None
+        used = None
         if rem:
             for attempt in range(1, retries + 1):
-                aria_used = aria2_download_ms(source["repo"], res["sha"], rem, d, cfg)
-                if aria_used is None:
-                    break  # 没装 aria2 → 用魔搭官方 CLI 兜底
+                used = ms_chunk_download(source["repo"], res["sha"], rem, d, cfg)
+                if used is None:
+                    break  # 没有 curl → 用魔搭官方 CLI 兜底
                 rem = hf_missing(files, d)
                 if not rem:
                     break
                 if attempt < retries:
                     time.sleep(5 * attempt)
-        if rem:
-            # 没装 aria2（或 aria2 未能补齐剩余文件）时用魔搭官方 CLI 兜底：按精确文件名下载
+        if rem and used is None:
+            # 没有 curl（分块下载不可用）时用魔搭官方 CLI 兜底：按精确文件名下载
             exe = Path(sys.executable).parent / ("modelscope.exe" if os.name == "nt" else "modelscope")
             base = [str(exe)] if exe.exists() else [sys.executable, "-m", "modelscope.cli.cli"]
             for attempt in range(1, retries + 1):
@@ -781,7 +952,7 @@ def sync_source(entry: dict, source: dict, root: Path, presets: dict, cat: dict,
             rem = hf_missing(files, d)
 
         missing_after = [f["path"] for f in rem]
-        if missing_after and last_err is not None and not aria_used:
+        if missing_after and last_err is not None and not used:
             return "failed", 0, f"魔搭下载失败: {last_err}"
         payload = {
             "schema": 1,

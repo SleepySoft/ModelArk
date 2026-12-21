@@ -23,7 +23,7 @@ ModelArk 把清单当作唯一真相来源：
 - **单一真相来源** —— `catalog.yaml` 里同时是给人看的索引（简介、许可、上游仓库、来源角色、标签）和给机器看的规则（预设、include 通配符、正则匹配、体积估算、档位）。
 - **档位化收藏** —— 每个条目有档位（`1` 精简、`2` 推荐、`3` 全量）；`sync --tier N` 收档位 ≤ N 的来源，还可以再按分类或指定 key 过滤。
 - **多量化档位，但有底线** —— 保留原版权重（BF16 / FP8）加上合理的 GGUF 档位（Q8_0 / Q6_K / Q4_K_M）；1–3 bit 那种极端量化在设计上排除。
-- **可续传的多连接下载** —— Hugging Face 与 ModelScope 来源都走 `aria2c`（`-x 16 -s 16 -j 4`），靠 `.aria2` 控制文件断点续传。魔搭文件从国内 CDN 直连下载，从不经过 `settings.proxy`；兜底分别是 `huggingface_hub.snapshot_download`（HF）与 `modelscope download` CLI（魔搭）。
+- **可续传的下载** —— Hugging Face 来源走 `aria2c`（`-x 16 -s 16 -j 4`），靠 `.aria2` 控制文件断点续传。ModelScope 来源改走分块下载：每个文件切成 256 MiB 的段，用短命的 `curl` 连接（6 路并发）拉取，段齐后按顺序拼回原文件——魔搭 CDN 会把一条连接在传了几百 MB 之后限到几 KB/s，所以每条新连接都能保持高速；各段存在 `.chunks/` 里，中断后重跑自动复用。魔搭文件从国内 CDN 直连下载，从不经过 `settings.proxy`；兜底分别是 `huggingface_hub.snapshot_download`（HF）与 `modelscope download` CLI（魔搭）。
 - **判定正确** —— 半成品永远不会被当成完整文件；全部文件到位后才写 `_archive.json`；单实例锁阻止两个 sync 同时跑；重启后优先续传已下了一半的分片。
 - **磁盘护栏** —— 可配置的剩余空间保留量（`min_free_gb`）。来源“预估体积 + 保留量 > 剩余空间”就直接跳过（记 `no_space`），而不是把盘塞满；空间释放后看门狗会自动续下。
 - **本地网页监控台** —— `archive.py ui` 提供纯标准库实现的页面（<http://127.0.0.1:8765>）：实时速度曲线、分片进度与 ETA、当前阶段、档位进度、队列、事件日志、可搜索的馆藏表；还能在浏览器里重启下载或切换档位。
@@ -202,7 +202,7 @@ HF 上标了 gated（需登录/同意协议）的仓库不去硬闯，默认清�
 
 ## 魔搭作为国内下载源
 
-魔搭上几乎每个仓库都有同名或官方镜像。所有尚未下载的来源都逐一与 Hugging Face 核对过（路径、大小、SHA-256），一致的都改成了 `site: modelscope`，直接从国内 CDN 下载（本机实测约 60 MB/s），不耗代理流量。已知的小差异直接注在 `catalog.yaml` 对应条目行尾：魔搭会多带自己的 `configuration.json`；DeepSeek-R1/V3 与 Wan2.2 有少量配置/代码文件版本略异；MiniCPM-V 缺 `.eval_results/` 下两个 yaml 评测表。魔搭 API 对每个文件都返回 SHA-256，所以 `_archive.json` 与 `verify --hash` 对魔搭来源同样有效。
+魔搭上几乎每个仓库都有同名或官方镜像。所有尚未下载的来源都逐一与 Hugging Face 核对过（路径、大小、SHA-256），一致的都改成了 `site: modelscope`，直接从国内 CDN 下载（不耗代理流量；新连接能跑到 ~30–40 MB/s，而一条长连接传了几百 MB 后会被限到几 KB/s——所以魔搭走“分块 + 短连接”下载）。已知的小差异直接注在 `catalog.yaml` 对应条目行尾：魔搭会多带自己的 `configuration.json`；DeepSeek-R1/V3 与 Wan2.2 有少量配置/代码文件版本略异；MiniCPM-V 缺 `.eval_results/` 下两个 yaml 评测表。魔搭 API 对每个文件都返回 SHA-256，所以 `_archive.json` 与 `verify --hash` 对魔搭来源同样有效。
 
 ## 可靠性：续传、锁与看门狗
 
