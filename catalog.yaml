@@ -302,7 +302,7 @@ models:
     tags: [文本, MoE, 推理, 552B级, 1M上下文]
     about: >
       DeepSeek 2026-09 首发的 V4.1-Flash 系列（稀疏 MoE、约 550B 级、1M 上下文、MIT），此处选 2026-10-17 快照版（点赞最高）；
-      上游 12-14 还有更新快照，可改 repo 替换。默认收原版 + UD-Q4_K_XL 两档。
+      上游 2026-12-14 的更新快照另见条目 deepseek-v4.1-flash-1214。默认收原版 + UD-Q4_K_XL 两档。
     sources:
       - id: original
         site: modelscope
@@ -316,6 +316,29 @@ models:
         role: GGUF 量化 UD-Q4_K_XL（含 mmproj）
         match: '^UD-Q4_K_XL/|^mmproj-BF16\.gguf$'
         approx_gb: 466.3
+
+  - key: deepseek-v4.1-flash-1214
+    name: DeepSeek-V4.1-Flash-1214
+    category: llm-current
+    tier: 2
+    license: MIT
+    tags: [文本, MoE, 推理, 552B级, 1M上下文, 1214快照]
+    about: >
+      DeepSeek-V4.1-Flash 的 2026-12-14 官方更新快照（1017 之后的版本，仓库 92 文件 / 约 475.3G）。
+      与 deepseek-v4.1-flash（1017，已归档）并存；默认收原版 + UD-Q4_K_XL 两档。
+    sources:
+      - id: original
+        site: modelscope
+        repo: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        role: 原版 FP8 权重（1214 快照）
+        presets: [original]
+        approx_gb: 475.3
+      - id: gguf
+        site: modelscope
+        repo: unsloth/DeepSeek-V4.1-Flash-1214-GGUF
+        role: GGUF 量化 UD-Q4_K_XL（含 mmproj）
+        match: '^UD-Q4_K_XL/|^mmproj-BF16\.gguf$'
+        approx_gb: 472.9
 
   - key: glm-5.3-flash
     name: GLM-5.3-Flash
