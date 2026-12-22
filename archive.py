@@ -101,14 +101,29 @@ def parse_only(v):
     return {x.strip() for x in str(v).split(",") if x.strip()}
 
 
+def source_allowed(only, e, s) -> bool:
+    """--only 裸 key（或 name）= 整条条目全收；"key/source"（如 glm-5.3-flash/original）= 只挑该来源。"""
+    if not only:
+        return True
+    key, sid = str(e.get("key")), str(s.get("id"))
+    for t in only:
+        if t in (key, e.get("name")):
+            return True
+        if "/" in t and t == f"{key}/{sid}":
+            return True
+    return False
+
+
 def filter_entries(cat: dict, tier=None, category=None, only=None):
+    # only 允许 "key" 或 "key/source"：按 '/' 前段匹配条目；来源级筛选由 source_allowed 做
+    keys = {str(t).split("/", 1)[0] for t in only} if only else None
     out = []
     for e in cat["models"]:
         if tier and int(e.get("tier", 99)) > int(tier):
             continue
         if category and e.get("category") != category:
             continue
-        if only and e.get("key") not in only and e.get("name") not in only:
+        if keys and e.get("key") not in keys and e.get("name") not in keys:
             continue
         out.append(e)
     return out
@@ -1215,8 +1230,11 @@ def _run_sync(cat: dict, args, root: Path, presets: dict, entries: list, dry: bo
     stats = {}
     failed = []
     interrupted = False
+    only = parse_only(getattr(args, "only", None))
     for e in entries:
         for s in e.get("sources", []):
+            if not source_allowed(only, e, s):
+                continue
             label = f"{e['key']}/{s.get('id')}"
             t0 = time.time()
             print(f"[开始] {label:<40} {s.get('repo', ''):<44} 准备中…")
@@ -1431,8 +1449,11 @@ def cmd_cut(cat: dict, args) -> int:
         entries = filter_entries(cat, args.tier, args.category, parse_only(args.only))
         include_opt = bool(getattr(args, "include_optional", False))
         cats_order, groups = [], {}
+        only = parse_only(getattr(args, "only", None))
         for e in entries:
             for s in e.get("sources", []):
+                if not source_allowed(only, e, s):
+                    continue
                 if s.get("optional") and not include_opt:
                     continue
                 if tape_mark(led, e, s):
@@ -1688,7 +1709,7 @@ def build_parser():
     def add_filters(sp):
         sp.add_argument("--tier", type=int, help="只处理档位 <= N 的条目 (1=精简 2=推荐 3=全量 4=破甲)")
         sp.add_argument("--category", help="只处理某个分类，如 llm-current")
-        sp.add_argument("--only", help="只处理指定 key（逗号分隔）")
+        sp.add_argument("--only", help="只处理指定 key（逗号分隔）；也可写 key/source 只挑某个来源，如 glm-5.3-flash/original")
 
     sp = sub.add_parser("status", help="本地查看每个来源的归档状态")
     add_filters(sp)

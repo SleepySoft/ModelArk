@@ -100,9 +100,10 @@ def _tier_from_log(logfile: Path | None) -> int:
 
 
 def _scope_from_log(logfile: Path | None):
-    """从日志首行读本轮 sync 的筛选条件（档位 / 分类）。老日志没有筛选信息时退化为 (档位, None)。"""
+    """从日志首行读本轮 sync 的筛选条件（档位 / 分类 / 仅）。老日志没有筛选信息时退化为 (档位, None, None)。"""
     tier = _tier_from_log(logfile)
     cat_filter = None
+    only_filter = None
     if logfile is not None:
         try:
             with open(logfile, "r", encoding="utf-8", errors="ignore") as f:
@@ -110,9 +111,12 @@ def _scope_from_log(logfile: Path | None):
             m = re.search(r"分类=([A-Za-z0-9_\-]+)", head)
             if m:
                 cat_filter = m.group(1)
+            m = re.search(r"仅=([^；\r\n]+)", head)
+            if m:
+                only_filter = m.group(1).strip()
         except OSError:
             pass
-    return tier, cat_filter
+    return tier, cat_filter, only_filter
 
 
 STAGE_RX = re.compile(r"^\[(开始|跳过|完成|失败|更新|空间|磁带|选配)\]\s+(\S+)")
@@ -136,16 +140,19 @@ def _current_stage(logfile: Path | None):
 
 
 def restart_sync(monitor: "Monitor", tier: int | None = None, category: str | None = None,
-                 reason: str = "手动点击") -> dict:
+                 only: str | None = None, reason: str = "手动点击") -> dict:
     """停掉当前 sync/aria2 并用全新连接重启（换节点后让下载立即恢复）。已有的 .aria2 分片保留，自动续传。
     重启时沿用最近一轮日志开头的筛选条件（例如 tier4 的 --category uncensored），否则会退化成整档下载。"""
     reports = ark.reports_dir(monitor.cat)
     last = _latest_sync_log(reports)
-    log_tier, log_cat = _scope_from_log(last)
+    log_tier, log_cat, log_only = _scope_from_log(last)
     if tier is None:
         tier = log_tier
-    if category is None and int(tier) == int(log_tier):
-        category = log_cat
+    if int(tier) == int(log_tier):
+        if category is None:
+            category = log_cat
+        if only is None:
+            only = log_only
     # 先只杀 sync 的 Python 进程：aria2 通过 --stop-with-process 感知父进程退出后会自己收尾并保存 .aria2 断点；
     # 直接 force-kill aria2 会丢掉自上次自动保存以来最多 10 秒的进度。之后再兜底清理残留。
     ps = (
@@ -185,6 +192,8 @@ def restart_sync(monitor: "Monitor", tier: int | None = None, category: str | No
     cmd = [sys.executable, str(HERE / "archive.py"), "sync", "--tier", str(tier)]
     if category:
         cmd += ["--category", str(category)]
+    if only:
+        cmd += ["--only", str(only)]
     try:
         p = subprocess.Popen(
             cmd,
@@ -194,7 +203,7 @@ def restart_sync(monitor: "Monitor", tier: int | None = None, category: str | No
     finally:
         fo.close()
         fe.close()
-    scope_txt = f"--tier {tier}" + (f" --category {category}" if category else "")
+    scope_txt = f"--tier {tier}" + (f" --category {category}" if category else "") + (f" --only {only}" if only else "")
     msg = f"{reason}：已重启 sync {scope_txt}（PID {p.pid}，日志 {cand}）"
     monitor.last_action = {"ts": time.time(), "text": msg}
     return {"ok": True, "pid": p.pid, "tier": tier, "category": category, "log": cand, "message": msg}
@@ -383,9 +392,12 @@ class Monitor:
 
         # 排队（未完成的来源，按清单顺序；只列当前 sync 档位真正会下载的来源）
         _lf = _latest_sync_log(ark.reports_dir(cat))
-        run_tier, run_cat = _scope_from_log(_lf) if _lf is not None else (1, None)
+        run_tier, run_cat, run_only = _scope_from_log(_lf) if _lf is not None else (1, None, None)
+        only_set = {x.strip() for x in str(run_only).split(",") if x.strip()} if run_only else None
         queue = []
         for r in rows:
+            if only_set is not None and r["key"] not in only_set and f"{r['key']}/{r['source']}" not in only_set:
+                continue
             if (r["tier"] <= run_tier and (not run_cat or r["category"] == run_cat)
                     and r["state"] not in DONE and not r["optional"]):
                 queue.append({
@@ -1032,8 +1044,9 @@ def make_handler(monitor: Monitor):
                             payload = {}
                     tier = payload.get("tier")
                     category = payload.get("category")
+                    only = payload.get("only")
                     res = restart_sync(monitor, tier=int(tier) if tier else None,
-                                       category=category or None, reason="手动点击")
+                                       category=category or None, only=only or None, reason="手动点击")
                     self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"),
                                "application/json; charset=utf-8")
                 else:
