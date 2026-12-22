@@ -1472,20 +1472,49 @@ def cmd_cut(cat: dict, args) -> int:
             return 1
 
         chosen, used = [], 0
-        for c in cats_order:
-            for it in groups[c]:
-                if used + it["size"] <= budget:
-                    chosen.append(it)
-                    used += it["size"]
-                elif policy == "category":
-                    break  # 同一分类遇到第一个装不下的条目就停止本分类，不跳着挑后面的小件
-        if not chosen:
-            print(f"预算 {budget / GB:,.1f} GiB（--size {args.size} × {margin:.0%}）放不下任何单个来源；"
-                  f"可调大 --size / --margin，或用 --only 指定小一点的条目。")
-            return 1
+        pick_raw = getattr(args, "pick", None)
+        policy_txt = {"category": "按分类连续装入", "greedy": "按清单顺序贪心装入"}.get(policy, policy)
+        if pick_raw:
+            # --pick 精确点名（优先于自动选材）：按给出的顺序原样装入，不再自动补选；仍校验可切状态与预算
+            toks = [x.strip() for x in str(pick_raw).split(",") if x.strip()]
+            all_items = [it for c in cats_order for it in groups[c]]
+            lacks = []
+            for tok in toks:
+                hit = False
+                for it in all_items:
+                    e_, s_ = it["entry"], it["source"]
+                    if tok in (e_.get("key"), e_.get("name"), f"{e_.get('key')}/{s_.get('id')}"):
+                        hit = True
+                        if it not in chosen:
+                            chosen.append(it)
+                            used += it["size"]
+                if not hit:
+                    lacks.append(tok)
+            if lacks:
+                print("--pick 点名但不可切的来源（未完成 / 已上磁带 / 不存在 / 被其他筛选排除）：")
+                for tok in lacks:
+                    print(f"  {tok}")
+                return 1
+            if used > budget:
+                print(f"--pick 合计 {fmt_gb(used)}，超出预算 {fmt_gb(used - budget)}"
+                      f"（预算 {fmt_gb(budget)} = --size {args.size} × {margin:.0%}）；请去掉几个来源，或调大 --margin/--size。")
+                return 1
+            policy_txt = "按 --pick 点名装入"
+        else:
+            for c in cats_order:
+                for it in groups[c]:
+                    if used + it["size"] <= budget:
+                        chosen.append(it)
+                        used += it["size"]
+                    elif policy == "category":
+                        break  # 同一分类遇到第一个装不下的条目就停止本分类，不跳着挑后面的小件
+            if not chosen:
+                print(f"预算 {budget / GB:,.1f} GiB（--size {args.size} × {margin:.0%}）放不下任何单个来源；"
+                      f"可调大 --size / --margin，或用 --only / --pick 指定小一点的条目。")
+                return 1
 
         print(f"[切卷 {name}] 容量 {args.size} → 预算 {budget / GB:,.1f} GiB（留 {(1 - margin) * 100:.0f}% 余量）；"
-              f"策略：{'按分类连续装入' if policy == 'category' else '按清单顺序贪心装入'}")
+              f"策略：{policy_txt}")
         print("-" * 100)
         cum = 0
         for it in chosen:
@@ -1504,7 +1533,7 @@ def cmd_cut(cat: dict, args) -> int:
             "name": name, "created_at": now, "capacity": str(args.size),
             "budget_bytes": budget, "used_bytes": used,
             "fill_ratio": round(used / budget, 4) if budget else 0.0,
-            "policy": policy, "dir": str(cut_dir),
+            "policy": ("pick" if pick_raw else policy), "dir": str(cut_dir),
             "sources": [src_key(it["entry"], it["source"]) for it in chosen],
         }
         # 1) 先登记磁带状态：sync 一看到标记就跳过，不会因为目录被移走而重新下载
@@ -1745,6 +1774,9 @@ def build_parser():
     sp.add_argument("--margin", type=float, default=0.97, help="容量预算系数（默认 0.97，即只用 97%%）")
     sp.add_argument("--policy", choices=["category", "greedy"], default="category",
                     help="选材策略：category=按分类连续装入（默认，不跳选）；greedy=按清单顺序尽量填满")
+    sp.add_argument("--pick", default=None,
+                    help="精确点名本卷内容（优先于自动选材），逗号分隔：key 或 name = 整条条目的全部来源；"
+                         "key/source = 只点这一个来源。按写的顺序装入，仍校验可切状态与容量预算")
     sp.add_argument("--include-optional", action="store_true")
     sp.add_argument("--dry-run", action="store_true", help="只预览会选中哪些来源，不移动文件")
 
