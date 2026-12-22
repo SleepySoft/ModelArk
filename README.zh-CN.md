@@ -36,7 +36,7 @@ ModelArk 把清单当作唯一真相来源：
 
 ```text
 ModelArk/
-├─ archive.py          # 主命令行：status / plan / sync / verify / index / scan / cut / state / ui
+├─ archive.py          # 主命令行：status / plan / sync / verify / index / scan / cut / stash / state / ui
 ├─ ui.py               # 本地网页监控台（仅用标准库，127.0.0.1:8765）
 ├─ catalog.yaml        # 馆藏清单：索引 + 下载规则（唯一需要手工维护的文件）
 ├─ requirements.txt
@@ -91,6 +91,8 @@ Windows 下可用 `ark.cmd` 包装：`ark.cmd sync --tier 1`。
 | `index` | 重新生成 `INDEX.md`（详细索引）与 `manifest.csv`。 |
 | `scan` | 扫 `scan.orgs` 里的机构有什么新模型；输出 `reports/candidates_<日期>.md`。 |
 | `cut --size 2.5T --name T2026-01 [--dry-run] [--policy category\|greedy] [--margin 0.97] [--dest D] [--only ...] [--tier N] [--category C]` | 切一卷磁带：把选中的来源移进 `cuts/<name>/models/`，写 `index.yaml` / `README.md` / `SHA256SUMS`，并把这些来源标为“已上磁带”。 |
+| `stash --to <目录> [--pick key[,key/source]] [--dry-run]` | 把已归档来源移出下载盘到 `<目录>/models/...`，记成 *stash*（未归卷）。`sync` 会跳过，但 `cut` 仍可把它们选进卷：文件留在原处不动，`index.yaml` 里多一个 `stash_at` 路径。 |
+| `stash --undo <key\|key/source>...` | 解除 stash 标记（只改状态，不移动文件）。 |
 | `state list` | 列出每卷磁带含哪些来源、时间、体积。 |
 | `state disk --cut <卷名>` 或 `state disk <key\|key/source>...` | 解除磁带标记（恢复为在盘 / 可重下）。整卷解除时若切出目录还在本地，会自动把 `models/` 移回。 |
 | `state tape <key\|key/source>... [--cut 卷名]` | 手工把来源标为已上磁带（只改状态，不移动文件）。 |
@@ -254,6 +256,7 @@ python archive.py state disk --cut T2026-01                   # 解除整卷（�
 - **台账** —— `cut` 在移动文件**之前**先把来源写入 `tape_ledger.yaml`，所以之后 `sync` 会跳过它们；`status` 显示 `TAPE`，`ui` 显示“已上磁带”并计入档位进度。
 - **并发** —— `cut` 会占用同一把 `.sync.lock`，sync 在跑时会拒绝执行。
 - **恢复 / 改状态** —— `state disk --cut <卷名>` 解除整卷（切出目录还在就把 `models/` 移回）；`state disk <key/source>` 只解除单个来源；`state tape <key|key/source> --cut <卷名>` 手工标回磁带。
+- **暂存（Stash，先搬后切）** —— `stash --to E:\stash` 把已完整归档的来源移出 `models/`，并在 `tape_ledger.yaml` 的 `stash` 下记一笔（连同从 `_archive.json` 抄来的文件清单）。`sync` 会跳过它们，`status` 显示 `ST`。之后 `cut --pick ...` 仍把它们计入卷预算并写进 `index.yaml` / `SHA256SUMS`（条目的 `stash_at` 标明文件实际位置），文件不再搬动——所以拼出来的卷可以超过本机磁盘容量。
 
 ## 默认清单里有什么
 

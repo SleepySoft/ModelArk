@@ -316,6 +316,10 @@ class Monitor:
                 if tm and st != "COMPLETE":
                     st = "TAPE"
                     actual = int(tm.get("bytes") or 0)
+                sm = None if tm else ark.stash_mark(led, e, s)
+                if sm and st != "COMPLETE":
+                    st = "STASH"
+                    actual = int(sm.get("bytes") or 0)
                 downloaded_at = (m or {}).get("downloaded_at") or ""
                 dl_ts = 0.0
                 if downloaded_at:
@@ -333,14 +337,17 @@ class Monitor:
                     "downloaded_at": downloaded_at, "dl_ts": dl_ts,
                     "missing": len(missing) if missing else 0,
                     "tape_cut": (tm or {}).get("cut") if tm else None,
+                    "stash_at": (sm or {}).get("at") if sm else None,
                 })
 
-        DONE = ("COMPLETE", "TAPE")
+        DONE = ("COMPLETE", "TAPE", "STASH")
         complete = [r for r in rows if r["state"] == "COMPLETE"]
         tape = [r for r in rows if r["state"] == "TAPE"]
+        stash = [r for r in rows if r["state"] == "STASH"]
         partial = [r for r in rows if r["state"] in ("INCOMPLETE", "UNMARKED")]
         done_bytes = sum(r["actual"] for r in complete)
         tape_bytes = sum(r["actual"] for r in tape)
+        stash_bytes = sum(r["actual"] for r in stash)
 
         # 当前未完成的目录（有数据写进来过 / 正在下的）
         incomplete = []
@@ -507,6 +514,8 @@ class Monitor:
                 "complete_gb": round(done_bytes / GB, 2),
                 "tape_sources": len(tape),
                 "tape_gb": round(tape_bytes / GB, 2),
+                "stash_sources": len(stash),
+                "stash_gb": round(stash_bytes / GB, 2),
                 "partial_sources": len(partial),
                 "partial_dirs": len(incomplete),
             },
@@ -601,6 +610,9 @@ class Monitor:
                 if tm and st != "COMPLETE":
                     st = "TAPE"
                     actual = int(tm.get("bytes") or 0)
+                elif not tm and ark.stash_mark(led, e, s) and st != "COMPLETE":
+                    st = "STASH"
+                    actual = int(ark.stash_mark(led, e, s).get("bytes") or 0)
                 srcs.append({
                     "id": s.get("id"), "site": s.get("site", "hf"), "repo": s.get("repo"),
                     "role": s.get("role"), "approx_gb": s.get("approx_gb"),
@@ -772,6 +784,7 @@ const dateStr = ts => ts ? new Date(ts*1000).toLocaleString('zh-CN',{hour12:fals
 function stateTag(st){
   if(st === 'COMPLETE') return '<span class="tag ok">已归档</span>';
   if(st === 'TAPE') return '<span class="tag tape">已上磁带</span>';
+  if(st === 'STASH') return '<span class="tag tape">已暂存</span>';
   if(st === 'INCOMPLETE') return '<span class="tag part">不完整</span>';
   if(st === 'UNMARKED') return '<span class="tag part">未登记</span>';
   return '<span class="tag no">未下载</span>';
@@ -846,8 +859,9 @@ function render(){
   const cards = [
     {k:'已归档', v:`${fmtGB(s.summary.complete_gb)} GB`,
      s:`${s.summary.complete_sources} / ${s.summary.sources} 个来源  ·  ${s.summary.entries} 个条目`
-       + (s.summary.tape_sources ? `  ·  已上磁带 ${s.summary.tape_sources} 个（${fmtGB(s.summary.tape_gb)} GB）` : ''),
-     bar:(s.summary.complete_sources/s.summary.sources*100)},
+       + (s.summary.tape_sources ? `  ·  已上磁带 ${s.summary.tape_sources} 个（${fmtGB(s.summary.tape_gb)} GB）` : '')
+       + (s.summary.stash_sources ? `  ·  已暂存移出 ${s.summary.stash_sources} 个（${fmtGB(s.summary.stash_gb)} GB）` : ''),
+     bar:((s.summary.complete_sources+s.summary.tape_sources+s.summary.stash_sources)/s.summary.sources*100)},
     {k:`当前档位 ${rt}（${TIER_CN[rt] || ''}）进度`, v:`${tc.pct}%`,
      s:`已归档 ${fmtGB(tc.done_gb)} GB / 估算 ${fmtGB(tc.est_gb)} GB  ·  还差约 ${fmtGB(tc.pending_est_gb)} GB（${tc.sources-tc.done_sources} 个来源）`, bar:tc.pct},
     {k:'当前下载速度（aria2 合计）', v:`${fmt2(speed)} MB/s`,
@@ -956,7 +970,7 @@ function renderCatalog(){
     if(FILTER === 't2' && !(e.tier <= 2)) return false;
     if(FILTER === 't3' && !(e.tier <= 3)) return false;
     if(FILTER === 't4' && e.tier !== 4) return false;
-    if(FILTER === 'incomplete' && e.sources.every(s=>s.state === 'COMPLETE' || s.state === 'TAPE')) return false;
+    if(FILTER === 'incomplete' && e.sources.every(s=>s.state === 'COMPLETE' || s.state === 'TAPE' || s.state === 'STASH')) return false;
     if(q){
       const hay = [e.key, e.name, e.license, (e.tags||[]).join(' '), (e.sources||[]).map(s=>s.repo+' '+s.role).join(' '), e.about].join(' ').toLowerCase();
       if(!hay.includes(q)) return false;
@@ -970,7 +984,7 @@ function renderCatalog(){
       <div style="margin:2px 0">${stateTag(s.state)}
         <span class="tag no">${esc(s.id)}</span>
         <span class="small">${esc(s.site)} · ${esc(s.repo)}</span></div>`).join('');
-    const gb = e.sources.filter(s=>s.state==='COMPLETE' || s.state==='TAPE').reduce((a,s)=>a+s.actual_gb,0);
+    const gb = e.sources.filter(s=>s.state==='COMPLETE' || s.state==='TAPE' || s.state==='STASH').reduce((a,s)=>a+s.actual_gb,0);
     html.push(`<tr>
       <td><b>${esc(e.name || e.key)}</b><br><code>${esc(e.key)}</code></td>
       <td class="small">${esc(e.category_cn || e.category)}</td>

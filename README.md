@@ -36,7 +36,7 @@ Adding a model, bumping a version or switching a quantization level is a one-fil
 
 ```text
 ModelArk/
-├─ archive.py          # main CLI: status / plan / sync / verify / index / scan / cut / state / ui
+├─ archive.py          # main CLI: status / plan / sync / verify / index / scan / cut / stash / state / ui
 ├─ ui.py               # local web dashboard (standard library only, 127.0.0.1:8765)
 ├─ catalog.yaml        # the manifest: index + download rules (the only file you hand-edit)
 ├─ requirements.txt
@@ -92,6 +92,8 @@ On Windows, `ark.cmd` is a convenience wrapper: `ark.cmd sync --tier 1`.
 | `scan` | Scan organizations listed in `scan.orgs` for new models; writes `reports/candidates_<date>.md`. |
 | `cut --size 2.5T --name T2026-01 [--dry-run] [--policy category\|greedy] [--margin 0.97] [--dest D] [--only ...] [--tier N] [--category C]` | Cut a tape-sized volume: move the selected sources into `cuts/<name>/models/`, write `index.yaml` / `README.md` / `SHA256SUMS`, mark the sources as "on tape". |
 | `state list` | List every tape volume, its sources, timestamp and size. |
+| `stash --to <dir> [--pick key[,key/source]] [--dry-run]` | Move archived sources off the download disk into `<dir>/models/...` and record them as *stash* (not yet on any volume). `sync` skips them, but `cut` can still pick them into a volume: files stay where they are, `index.yaml` gets a `stash_at` path. |
+| `stash --undo <key\|key/source>...` | Remove the stash mark (state only, files are not moved back). |
 | `state disk --cut <name>` or `state disk <key\|key/source>...` | Release tape marks (back to on-disk / re-downloadable). If the cut directory is still present, `models/` is moved back automatically. |
 | `state tape <key\|key/source>... [--cut name]` | Manually mark sources as on tape (state only, no files moved). |
 | `ui [--port N] [--no-open]` | Start the local web dashboard (read-only view plus restart/tier controls). |
@@ -254,6 +256,7 @@ python archive.py state disk --cut T2026-01                   # release the volu
 - **Ledger** — `cut` records the sources in `tape_ledger.yaml` *before* moving files, so `sync` skips them afterwards. `status` shows `TAPE`; `ui` shows "on tape" and counts them toward tier progress.
 - **Concurrency** — `cut` takes the same `.sync.lock`, so it refuses to run while a sync is active.
 - **Restore / change state** — `state disk --cut <name>` releases a whole volume (move `models/` back if the cut directory still exists); `state disk <key/source>` releases a single source; `state tape <key|key/source> --cut <name>` marks sources manually.
+- **Stash (off-load before cutting)** — `stash --to E:\stash` moves already-complete sources out of `models/` and records them under `stash` in `tape_ledger.yaml` (with their file manifest copied from `_archive.json`). `sync` skips them, `status` shows `ST`. A later `cut --pick ...` still counts them toward the volume budget and writes them into `index.yaml` / `SHA256SUMS` (each item gets a `stash_at` path); the files are not moved again, so the assembled volume can be larger than the local disk could hold.
 
 ## What is in the default catalog
 

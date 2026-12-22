@@ -425,6 +425,8 @@ def load_ledger() -> dict:
         led["cuts"] = {}
     if not isinstance(led.get("sources"), dict):
         led["sources"] = {}
+    if not isinstance(led.get("stash"), dict):
+        led["stash"] = {}
     return led
 
 
@@ -445,6 +447,11 @@ def src_key(entry: dict, source: dict) -> str:
 
 def tape_mark(ledger: dict, entry: dict, source: dict):
     return (ledger.get("sources") or {}).get(src_key(entry, source))
+
+
+def stash_mark(ledger: dict, entry: dict, source: dict):
+    """已 stash（移出下载盘、尚未归入任何卷）的来源记录；无则 None。"""
+    return (ledger.get("stash") or {}).get(src_key(entry, source))
 
 
 def lock_path() -> Path:
@@ -774,6 +781,11 @@ def sync_source(entry: dict, source: dict, root: Path, presets: dict, cat: dict,
         return "tape", int(tm.get("bytes") or 0), (
             f"已上磁带（卷 {tm.get('cut')}，{tm.get('offloaded_at', '')}），不再下载"
         )
+    sm = stash_mark(load_ledger(), entry, source)
+    if sm and not getattr(args, "ignore_tape", False):
+        return "stash", int(sm.get("bytes") or 0), (
+            f"已暂存移出（{sm.get('at', '')}，{sm.get('stashed_at', '')}），不再下载"
+        )
     state, marker, missing, actual = local_state(d)
 
     if source.get("optional") and not getattr(args, "include_optional", False):
@@ -1004,6 +1016,7 @@ STATUS_CN = {
     "ABSENT": "未下载",
     "INCOMPLETE": "文件不完整",
     "UNMARKED": "未登记（目录有文件但无归档记录）",
+    "STASH": "已移出暂存",
 }
 
 CATEGORY_CN = {
@@ -1033,6 +1046,11 @@ def write_manifest(cat: dict, root: Path) -> Path:
                 if tm and st != "COMPLETE":
                     st = "TAPE"
                     actual = int(tm.get("bytes") or 0)
+                elif not tm:
+                    sm = stash_mark(led, e, s)
+                    if sm and st != "COMPLETE":
+                        st = "STASH"
+                        actual = int(sm.get("bytes") or 0)
                 home = e.get("homepage") or f"https://huggingface.co/{s.get('repo','')}"
                 w.writerow([
                     e.get("key"), e.get("name"), CATEGORY_CN.get(e.get("category"), e.get("category")),
@@ -1046,7 +1064,7 @@ def write_manifest(cat: dict, root: Path) -> Path:
 def cmd_status(cat: dict, args) -> int:
     root = archive_root(cat, args)
     entries = filter_entries(cat, args.tier, args.category, parse_only(args.only))
-    total_sources = done = n_tape = total_bytes = local_bytes = 0
+    total_sources = done = n_tape = n_stash = total_bytes = local_bytes = 0
     led = load_ledger()
     print(f"存档根目录: {root}")
     print("-" * 100)
@@ -1059,7 +1077,12 @@ def cmd_status(cat: dict, args) -> int:
             if tm and st != "COMPLETE":
                 st = "TAPE"
                 actual = int(tm.get("bytes") or 0)
-            icon = {"COMPLETE": "OK", "TAPE": "TP", "ABSENT": "--", "INCOMPLETE": "!!", "UNMARKED": "??"}[st]
+            sm = None if tm else stash_mark(led, e, s)
+            if sm and st != "COMPLETE":
+                st = "STASH"
+                actual = int(sm.get("bytes") or 0)
+            icon = {"COMPLETE": "OK", "TAPE": "TP", "STASH": "ST", "ABSENT": "--",
+                    "INCOMPLETE": "!!", "UNMARKED": "??"}[st]
             opt = "~" if s.get("optional") else ""
             parts.append(f"{s.get('id')}{opt}[{icon} {actual / GB:.1f}G]")
             total_sources += 1
@@ -1068,14 +1091,16 @@ def cmd_status(cat: dict, args) -> int:
                 local_bytes += actual
             elif st == "TAPE":
                 n_tape += 1
+            elif st == "STASH":
+                n_stash += 1
             else:
                 local_bytes += actual
             total_bytes += actual
         print(f"[档位{e.get('tier')}] {e['key']:<26} " + "  ".join(parts))
     print("-" * 100)
-    print(f"条目 {len(entries)} 个 / 来源 {total_sources} 个：已归档（在盘）{done}，已上磁带 {n_tape}，"
-          f"未完成 {total_sources - done - n_tape}；本地已占 {fmt_gb(local_bytes)}（含磁带共 {fmt_gb(total_bytes)}）")
-    print("图例: OK=已归档在盘  TP=已上磁带（sync 跳过）  --=未下载  !! =文件不完整  ??=未登记；后缀 ~ 表示选配来源（需 --include-optional）")
+    print(f"条目 {len(entries)} 个 / 来源 {total_sources} 个：已归档（在盘）{done}，已上磁带 {n_tape}，已暂存移出 {n_stash}，"
+          f"未完成 {total_sources - done - n_tape - n_stash}；本地已占 {fmt_gb(local_bytes)}（含磁带共 {fmt_gb(total_bytes)}）")
+    print("图例: OK=已归档在盘  TP=已上磁带（sync 跳过）  ST=已暂存移出（cut 仍可用）  --=未下载  !! =文件不完整  ??=未登记；后缀 ~ 表示选配来源（需 --include-optional）")
     return 0
 
 
@@ -1092,6 +1117,10 @@ def cmd_verify(cat: dict, args) -> int:
             tm = tape_mark(led, e, s)
             if tm and st != "COMPLETE":
                 print(f"[磁带] {tag}: 已上磁带（卷 {tm.get('cut')}，{tm.get('offloaded_at', '')}），跳过本地校验")
+                continue
+            sm = None if tm else stash_mark(led, e, s)
+            if sm and st != "COMPLETE":
+                print(f"[暂存] {tag}: 已移出暂存（{sm.get('at', '')}，{sm.get('stashed_at', '')}），跳过本地校验")
                 continue
             if st != "COMPLETE":
                 if st != "ABSENT":
@@ -1159,9 +1188,13 @@ def cmd_index(cat: dict, args) -> int:
                 d = source_path(root, e, s)
                 st, m, _, actual = local_state(d)
                 tm = tape_mark(led, e, s)
+                sm = None if tm else stash_mark(led, e, s)
                 if tm and st != "COMPLETE":
                     status = f"📦 已上磁带（卷 {tm.get('cut')}）"
                     actual = int(tm.get("bytes") or 0)
+                elif sm and st != "COMPLETE":
+                    actual = int(sm.get("bytes") or 0)
+                    status = f"📤 已暂存移出（{sm.get('stashed_at', '')}）"
                 elif st == "COMPLETE":
                     status = f"✅ 已归档 {actual / GB:.1f}G"
                     if m.get("revision"):
@@ -1251,7 +1284,8 @@ def _run_sync(cat: dict, args, root: Path, presets: dict, entries: list, dry: bo
             if action == "failed":
                 failed.append(label)
             tag = {"done": "跳过", "would": "待下", "downloaded": "完成", "outdated": "更新",
-                   "skipped": "选配", "no_space": "空间", "failed": "失败", "tape": "磁带"}.get(action, action)
+                   "skipped": "选配", "no_space": "空间", "failed": "失败", "tape": "磁带",
+                   "stash": "暂存"}.get(action, action)
             print(f"[{tag}] {label:<40} {s.get('repo', ''):<44} {msg}  ({time.time() - t0:.1f}s)")
             sys.stdout.flush()
         if interrupted:
@@ -1459,6 +1493,16 @@ def cmd_cut(cat: dict, args) -> int:
                 if tape_mark(led, e, s):
                     continue
                 d = source_path(root, e, s)
+                sm = stash_mark(led, e, s)
+                if sm:  # 已 stash 移出：不要求文件在盘，用 stash 记录里的 marker 参与选卷
+                    m = sm.get("marker") or {}
+                    size = int(sm.get("bytes") or sum(int(f.get("size") or 0) for f in (m.get("files") or [])))
+                    if e["category"] not in groups:
+                        groups[e["category"]] = []
+                        cats_order.append(e["category"])
+                    groups[e["category"]].append({"entry": e, "source": s, "dir": d, "marker": m,
+                                                  "size": size, "stash": True, "stash_at": sm.get("at", "")})
+                    continue
                 st, m, missing, actual = local_state(d)
                 if st != "COMPLETE" or has_aria2_ctl(d):
                     continue
@@ -1521,7 +1565,7 @@ def cmd_cut(cat: dict, args) -> int:
             cum += it["size"]
             e, s = it["entry"], it["source"]
             print(f"  {CATEGORY_CN.get(e['category'], e['category']):<12} {src_key(e, s):<42} "
-                  f"{it['size'] / GB:8.2f}G  累计 {cum / GB:8.1f}G")
+                  f"{it['size'] / GB:8.2f}G  累计 {cum / GB:8.1f}G" + ("   [stash]" if it.get("stash") else ""))
         print("-" * 100)
         print(f"选中 {len(chosen)} 个来源，合计 {fmt_gb(used)}；占预算 {used / budget * 100:.1f}%（余 {fmt_gb(budget - used)}）")
         if args.dry_run:
@@ -1539,9 +1583,10 @@ def cmd_cut(cat: dict, args) -> int:
         # 1) 先登记磁带状态：sync 一看到标记就跳过，不会因为目录被移走而重新下载
         led["cuts"][name] = cut_rec
         for it in chosen:
-            led["sources"][src_key(it["entry"], it["source"])] = {
-                "cut": name, "offloaded_at": now, "bytes": it["size"],
-            }
+            rec_s = {"cut": name, "offloaded_at": now, "bytes": it["size"]}
+            if it.get("stash"):
+                rec_s["stash_at"] = it.get("stash_at") or ""
+            led["sources"][src_key(it["entry"], it["source"])] = rec_s
         save_ledger(led)
 
         # 2) 建目录，写详细索引 / README / SHA256SUMS
@@ -1560,7 +1605,7 @@ def cmd_cut(cat: dict, args) -> int:
                 files.append({"path": f["path"], "size": int(f.get("size") or 0), "sha256": sha})
                 if sha:
                     sums.append(f"{sha}  models/{rel}/{f['path']}")
-            items.append({
+            item = {
                 "key": e["key"], "name": e.get("name"), "category": e.get("category"),
                 "category_cn": CATEGORY_CN.get(e.get("category"), e.get("category")),
                 "tier": e.get("tier"), "tags": list(e.get("tags") or []), "license": e.get("license"),
@@ -1572,7 +1617,10 @@ def cmd_cut(cat: dict, args) -> int:
                 "downloaded_at": (it["marker"] or {}).get("downloaded_at"),
                 "bytes": it["size"], "gb": round(it["size"] / GB, 3),
                 "restore_to": f"models/{rel}", "files": files,
-            })
+            }
+            if it.get("stash"):
+                item["stash_at"] = it.get("stash_at") or ""   # 文件暂存在别处的实际目录
+            items.append(item)
         index = {
             "schema": 1,
             "cut": {k: v for k, v in cut_rec.items() if k != "sources"},
@@ -1585,10 +1633,15 @@ def cmd_cut(cat: dict, args) -> int:
         (cut_dir / "README.md").write_text(render_cut_readme(cut_rec, items), encoding="utf-8")
 
         # 3) 移动文件（同盘 rename，秒完成）；单个失败则撤销该来源的磁带标记
-        moved, errors = 0, []
+        #    stash 来源的文件留在原处不动，只并入索引与台账
+        moved, kept_stash, errors = 0, 0, []
         for it in chosen:
             k = src_key(it["entry"], it["source"])
             dst = models_dir / it["dir"].relative_to(root)
+            if it.get("stash"):
+                led["stash"].pop(k, None)
+                kept_stash += 1
+                continue
             try:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(it["dir"]), str(dst))
@@ -1604,6 +1657,9 @@ def cmd_cut(cat: dict, args) -> int:
         write_manifest(cat, root)
 
         print(f"已移入切出目录：{moved}/{len(chosen)} 个来源 → {cut_dir}")
+        if kept_stash:
+            print(f"其中 {kept_stash} 个来自 stash 暂存：文件未搬动，留在原处（见 index.yaml 的 stash_at；"
+                  f"校验时到 stash 根目录执行 sha256sum -c，路径同样是 models/...）")
         print(f"  索引文件：index.yaml（机读明细）、README.md（人读说明）、SHA256SUMS（{len(sums)} 个文件）")
         if errors:
             print("以下来源移动失败、已撤销磁带标记：")
@@ -1618,6 +1674,130 @@ def cmd_cut(cat: dict, args) -> int:
             release_lock(lock_file)
 
 
+def cmd_stash(cat: dict, args) -> int:
+    """stash：把已完整归档的来源移出下载盘（记台账 stash，未归卷），之后 cut 仍可把它们选进卷。
+    --undo: 只解除 stash 标记，不动文件。"""
+    root = archive_root(cat, args)
+    led = load_ledger()
+
+    undo = getattr(args, "undo", None)
+    if undo:
+        items, missing = _resolve_targets(cat, undo)
+        for t in missing:
+            print(f"[警告] 未找到来源: {t}")
+        removed = 0
+        for e, s in items:
+            k = src_key(e, s)
+            rec = led["stash"].pop(k, None)
+            if rec is not None:
+                print(f"  [解除 stash] {k}  （文件仍在 {rec.get('at', '')}）")
+                removed += 1
+        save_ledger(led)
+        print(f"已解除 stash 标记 {removed} 个；它们恢复为普通来源（文件不在原目录则下次 sync 会重新下载）。")
+        return 0
+
+    to_raw = str(getattr(args, "to", "") or "").strip()
+    if not to_raw:
+        print("用法: archive.py stash --to <目标根目录> [--pick key[,key/source...]]  或  archive.py stash --undo <key|key/source>...")
+        return 1
+    to_root = Path(to_raw)
+    if not to_root.is_absolute():
+        to_root = (SCRIPT_DIR / to_root).resolve()
+
+    locked = False
+    if not args.dry_run:
+        ok, holder = acquire_lock(lock_path())
+        if not ok:
+            print(f"同步进程正在运行（PID {holder}）。请先停止 sync 再 stash，避免移走正在读写的文件。")
+            return 2
+        locked = True
+    try:
+        entries = filter_entries(cat, args.tier, args.category, parse_only(args.only))
+        only = parse_only(getattr(args, "only", None))
+        include_opt = bool(getattr(args, "include_optional", False))
+        cands = []
+        for e in entries:
+            for s in e.get("sources", []):
+                if not source_allowed(only, e, s):
+                    continue
+                if s.get("optional") and not include_opt:
+                    continue
+                if tape_mark(led, e, s) or stash_mark(led, e, s):
+                    continue
+                d = source_path(root, e, s)
+                st, m, missing, actual = local_state(d)
+                if st != "COMPLETE" or has_aria2_ctl(d):
+                    continue
+                size = sum(int(f.get("size") or 0) for f in (m or {}).get("files", [])) or actual
+                cands.append({"entry": e, "source": s, "dir": d, "marker": m, "size": size})
+
+        pick_raw = getattr(args, "pick", None)
+        if pick_raw:
+            toks = [x.strip() for x in str(pick_raw).split(",") if x.strip()]
+            chosen, lacks = [], []
+            for tok in toks:
+                hit = False
+                for it in cands:
+                    e_, s_ = it["entry"], it["source"]
+                    if tok in (e_.get("key"), e_.get("name"), f"{e_.get('key')}/{s_.get('id')}"):
+                        hit = True
+                        if it not in chosen:
+                            chosen.append(it)
+                if not hit:
+                    lacks.append(tok)
+            if lacks:
+                print("--pick 点名但不可 stash 的来源（未完成 / 已上磁带 / 已在 stash / 不存在）：")
+                for tok in lacks:
+                    print(f"  {tok}")
+                return 1
+        else:
+            chosen = cands
+        if not chosen:
+            print("没有可 stash 的来源（需要已完整归档、未被磁带或 stash 标记、无 .aria2 残留）。")
+            return 1
+
+        total = sum(it["size"] for it in chosen)
+        print(f"[stash → {to_root}] 选中 {len(chosen)} 个来源，合计 {fmt_gb(total)}")
+        for it in chosen:
+            e, s = it["entry"], it["source"]
+            rel = it["dir"].relative_to(root)
+            print(f"  {CATEGORY_CN.get(e['category'], e['category']):<12} {src_key(e, s):<42} "
+                  f"{it['size'] / GB:8.2f}G  →  {to_root / 'models' / rel}")
+        if args.dry_run:
+            print("[演练] 未移动任何文件；去掉 --dry-run 再执行。")
+            return 0
+
+        now = now_str()
+        moved, errors = 0, []
+        for it in chosen:
+            e, s = it["entry"], it["source"]
+            k = src_key(e, s)
+            rel = it["dir"].relative_to(root)
+            dst = to_root / "models" / rel
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(it["dir"]), str(dst))
+            except Exception as ex:
+                errors.append(f"{k}: {ex}")
+                continue
+            led["stash"][k] = {"at": str(dst), "stashed_at": now, "bytes": it["size"],
+                               "marker": it["marker"]}
+            moved += 1
+        save_ledger(led)
+        write_manifest(cat, root)
+        print(f"已 stash 移出 {moved}/{len(chosen)} 个来源 → {to_root / 'models'}")
+        if errors:
+            print("以下来源移动失败（未记 stash）：")
+            for x in errors:
+                print("  " + x)
+        print("之后 cut --pick ... 会把 stash 的来源一起算进卷（文件留在原处不搬）；"
+              "解除 stash：archive.py stash --undo <key|key/source>...")
+        return 0 if not errors else 1
+    finally:
+        if locked:
+            release_lock(lock_path())
+
+
 def cmd_state(cat: dict, args) -> int:
     root = archive_root(cat, args)
     led = load_ledger()
@@ -1626,7 +1806,7 @@ def cmd_state(cat: dict, args) -> int:
     srcs = led["sources"]
 
     if act == "list":
-        if not cuts and not srcs:
+        if not cuts and not srcs and not (led.get("stash") or {}):
             print("尚无磁带标记（tape_ledger.yaml 为空）。")
             return 0
         for name, rec in cuts.items():
@@ -1640,6 +1820,8 @@ def cmd_state(cat: dict, args) -> int:
         for k, m in srcs.items():
             if k not in tracked:
                 print(f"[未归类] {k}  {int(m.get('bytes') or 0) / GB:.2f}G  {m.get('offloaded_at', '')}")
+        for k, m in (led.get("stash") or {}).items():
+            print(f"[暂存 stash] {k}  {int(m.get('bytes') or 0) / GB:.2f}G  在 {m.get('at', '')}（{m.get('stashed_at', '')}）")
         return 0
 
     if act == "disk":
@@ -1780,6 +1962,15 @@ def build_parser():
     sp.add_argument("--include-optional", action="store_true")
     sp.add_argument("--dry-run", action="store_true", help="只预览会选中哪些来源，不移动文件")
 
+    sp = sub.add_parser("stash", help="把已归档来源移出下载盘并记为 stash（之后 cut 仍可把它们选进卷）")
+    add_filters(sp)
+    sp.add_argument("--to", default=None, help="stash 根目录（其下生成 models\\<category>\\<key>\\<source>）")
+    sp.add_argument("--pick", default=None,
+                    help="精确点名，逗号分隔：key / name / key/source；不写则按筛选条件选全部可 stash 来源")
+    sp.add_argument("--undo", nargs="+", default=None, metavar="KEY", help="解除 stash 标记（不移动文件）")
+    sp.add_argument("--include-optional", action="store_true")
+    sp.add_argument("--dry-run", action="store_true", help="只预览，不移动文件")
+
     sp = sub.add_parser("state", help="查看/修改磁带状态（list / disk / tape）")
     sp.add_argument("action", choices=["list", "disk", "tape"])
     sp.add_argument("target", nargs="*", help="来源：条目key 或 条目key/来源id（可多个）")
@@ -1811,6 +2002,8 @@ def main():
         sys.exit(cmd_scan(cat, args))
     if args.cmd == "cut":
         sys.exit(cmd_cut(cat, args))
+    if args.cmd == "stash":
+        sys.exit(cmd_stash(cat, args))
     if args.cmd == "state":
         sys.exit(cmd_state(cat, args))
     if args.cmd == "ui":
