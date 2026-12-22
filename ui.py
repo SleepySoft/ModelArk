@@ -1059,8 +1059,10 @@ def make_handler(monitor: Monitor):
                     tier = payload.get("tier")
                     category = payload.get("category")
                     only = payload.get("only")
+                    # only == ""（显式空串）表示清掉上一轮的 --only 范围、按整档继续；省略/None 才沿用日志里的范围
+                    only_arg = "" if only == "" else (only or None)
                     res = restart_sync(monitor, tier=int(tier) if tier else None,
-                                       category=category or None, only=only or None, reason="手动点击")
+                                       category=category or None, only=only_arg, reason="手动点击")
                     self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"),
                                "application/json; charset=utf-8")
                 else:
