@@ -1124,7 +1124,8 @@ def cmd_status(cat: dict, args) -> int:
             icon = {"COMPLETE": "OK", "TAPE": "TP", "STASH": "ST", "ABSENT": "--",
                     "INCOMPLETE": "!!", "UNMARKED": "??"}[st]
             opt = "~" if s.get("optional") else ""
-            parts.append(f"{s.get('id')}{opt}[{icon} {actual / GB:.1f}G]")
+            site_cn = "魔搭" if s.get("site", "hf") == "modelscope" else "HF"
+            parts.append(f"{s.get('id')}{opt}[{icon} {actual / GB:.1f}G {site_cn}]")
             total_sources += 1
             if st == "COMPLETE":
                 done += 1
@@ -1140,7 +1141,7 @@ def cmd_status(cat: dict, args) -> int:
     print("-" * 100)
     print(f"条目 {len(entries)} 个 / 来源 {total_sources} 个：已归档（在盘）{done}，已上磁带 {n_tape}，已暂存移出 {n_stash}，"
           f"未完成 {total_sources - done - n_tape - n_stash}；本地已占 {fmt_gb(local_bytes)}（含磁带共 {fmt_gb(total_bytes)}）")
-    print("图例: OK=已归档在盘  TP=已上磁带（sync 跳过）  ST=已暂存移出（cut 仍可用）  --=未下载  !! =文件不完整  ??=未登记；后缀 ~ 表示选配来源（需 --include-optional）")
+    print("图例: OK=已归档在盘  TP=已上磁带（sync 跳过）  ST=已暂存移出（cut 仍可用）  --=未下载  !! =文件不完整  ??=未登记；后缀 ~ 表示选配来源（需 --include-optional）；方括号内末尾为来源站点：魔搭=ModelScope 国内直连，HF=Hugging Face（走代理）")
     return 0
 
 

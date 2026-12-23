@@ -410,14 +410,14 @@ class Monitor:
                 queue.append({
                     "key": r["key"], "name": r["name"], "source": r["source"], "category": r["category"],
                     "tier": r["tier"], "approx_gb": round(r["approx_gb"], 2), "repo": r["repo"],
-                    "state": r["state"],
+                    "site": r["site"], "state": r["state"],
                 })
 
         # 最近完成
         recent = sorted(complete, key=lambda r: r["dl_ts"] or 0, reverse=True)[:10]
         recent_out = [{
             "key": r["key"], "name": r["name"], "source": r["source"], "category": r["category"],
-            "gb": round(r["actual"] / GB, 2), "time": r["downloaded_at"] or "",
+            "site": r["site"], "gb": round(r["actual"] / GB, 2), "time": r["downloaded_at"] or "",
             "time_ts": r["dl_ts"],
         } for r in recent]
 
@@ -467,7 +467,13 @@ class Monitor:
         cur_stage = _current_stage(logfile) if logfile is not None else None
         if cur_stage != self._stage.get("label"):
             self._stage = {"label": cur_stage, "ts": now if cur_stage else None}
-        stage_out = {"label": cur_stage,
+        stage_site = None
+        if cur_stage:
+            for r in rows:
+                if f"{r['key']}/{r['source']}" == cur_stage:
+                    stage_site = r["site"]
+                    break
+        stage_out = {"label": cur_stage, "site": stage_site,
                      "elapsed": round(now - self._stage["ts"], 1) if (cur_stage and self._stage.get("ts")) else None}
 
         for j in jobs:
@@ -687,6 +693,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 .tag.t2{color:var(--pur);border-color:#4b3a6b}
 .tag.t3{color:var(--mut)}
 .tag.tape{color:var(--pur);border-color:#4b3a6b}
+.tag.ms{color:#7ee787;border-color:#1f4d2b}
+.tag.hf{color:#e3b341;border-color:#5c4400}
 .list{max-height:330px;overflow:auto}
 .list .row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:13px}
 .list .row:last-child{border-bottom:0}
@@ -790,6 +798,11 @@ function stateTag(st){
   return '<span class="tag no">未下载</span>';
 }
 function tierTag(t){ return `<span class="tag t${t}">档位${t}</span>`; }
+function siteTag(site){
+  if(site === 'modelscope') return '<span class="tag ms" title="魔搭 ModelScope · 国内直连，不走代理">魔搭·国内</span>';
+  if(site === 'hf') return '<span class="tag hf" title="Hugging Face · 需要代理">HF·代理</span>';
+  return `<span class="tag no">${esc(site || '?')}</span>`;
+}
 
 async function refresh(){
   try{
@@ -887,7 +900,7 @@ function render(){
         <div class="num">${fmt2(j.dl_mb_s)} MB/s</div>
       </div>`).join('');
   }else if(s.running && s.stage && s.stage.label){
-    $('jobs').innerHTML = `<div class="small">正在处理 <b>${esc(s.stage.label)}</b>（已 ${Math.round(s.stage.elapsed||0)} 秒）：获取文件清单 / 校验本地分片 / 启动 aria2…，aria2 开始后会在这里显示分片进度条。</div>`;
+    $('jobs').innerHTML = `<div class="small">正在处理 <b>${esc(s.stage.label)}</b> ${siteTag(s.stage.site)}（已 ${Math.round(s.stage.elapsed||0)} 秒）：获取文件清单 / 校验本地分片 / 下载中…，有进度后会在这里显示进度条。</div>`;
   }else{
     $('jobs').innerHTML = '<div class="small">当前没有 aria2 任务在跑。</div>';
   }
@@ -908,7 +921,7 @@ function render(){
   // ---- 最近完成 ----
   $('recent').innerHTML = s.recent.length ? s.recent.map(r=>`
     <div class="row">
-      <span><b>${esc(r.key)}</b> <span class="tag no">${esc(r.source)}</span></span>
+      <span><b>${esc(r.key)}</b> <span class="tag no">${esc(r.source)}</span> ${siteTag(r.site)}</span>
       <span class="num">${fmt2(r.gb)} GB <span class="small">${esc(r.time)}</span></span>
     </div>`).join('') : '<div class="small">暂无</div>';
 
@@ -917,7 +930,7 @@ function render(){
   if(qt) qt.textContent = `接下来要下的（档位 ≤${s.run_tier || 1}${s.run_category ? ' · 分类 ' + s.run_category : ''} · 按清单顺序）`;
   $('queue').innerHTML = (s.queue.length ? s.queue.map(q=>`
     <div class="row">
-      <span>${tierTag(q.tier)} <b>${esc(q.key)}</b> <span class="tag no">${esc(q.source)}</span>
+      <span>${tierTag(q.tier)} <b>${esc(q.key)}</b> <span class="tag no">${esc(q.source)}</span> ${siteTag(q.site)}
         ${q.state==='INCOMPLETE'?'<span class="tag part">续传中</span>':''}</span>
       <span class="num small">约 ${fmtGB(q.approx_gb)} GB</span>
     </div>`).join('') : '<div class="small">全部完成 🎉</div>')
@@ -972,7 +985,7 @@ function renderCatalog(){
     if(FILTER === 't4' && e.tier !== 4) return false;
     if(FILTER === 'incomplete' && e.sources.every(s=>s.state === 'COMPLETE' || s.state === 'TAPE' || s.state === 'STASH')) return false;
     if(q){
-      const hay = [e.key, e.name, e.license, (e.tags||[]).join(' '), (e.sources||[]).map(s=>s.repo+' '+s.role).join(' '), e.about].join(' ').toLowerCase();
+      const hay = [e.key, e.name, e.license, (e.tags||[]).join(' '), (e.sources||[]).map(s=>s.repo+' '+s.role+' '+(s.site==='modelscope'?'魔搭 国内':'hf 代理')).join(' '), e.about].join(' ').toLowerCase();
       if(!hay.includes(q)) return false;
     }
     return true;
@@ -982,8 +995,8 @@ function renderCatalog(){
   for(const e of rows){
     const srcs = e.sources.map(s=>`
       <div style="margin:2px 0">${stateTag(s.state)}
-        <span class="tag no">${esc(s.id)}</span>
-        <span class="small">${esc(s.site)} · ${esc(s.repo)}</span></div>`).join('');
+        <span class="tag no">${esc(s.id)}</span> ${siteTag(s.site)}
+        <span class="small">${esc(s.repo)}</span></div>`).join('');
     const gb = e.sources.filter(s=>s.state==='COMPLETE' || s.state==='TAPE' || s.state==='STASH').reduce((a,s)=>a+s.actual_gb,0);
     html.push(`<tr>
       <td><b>${esc(e.name || e.key)}</b><br><code>${esc(e.key)}</code></td>
