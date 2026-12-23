@@ -623,6 +623,7 @@ def _ms_stream_chunk(curl: str, url: str, start: int, end: int, work: Path, offs
                     with lock:
                         counter[0] += len(buf)
                 out.flush()
+                os.fsync(out.fileno())  # 数据真正落盘后才算这一段完成（防断电/蓝屏后误认已完成）
             rc = p.wait(timeout=120)
         except Exception:
             rc = -1
@@ -750,6 +751,7 @@ def ms_chunk_download(repo: str, revision: str, files, d: Path, cfg: dict | None
                     with open(state, "a", encoding="utf-8") as sf:
                         sf.write(f"{i}\n")
                         sf.flush()
+                        os.fsync(sf.fileno())
             return ok
 
         ok = True
@@ -779,6 +781,16 @@ def ms_chunk_download(repo: str, revision: str, files, d: Path, cfg: dict | None
         except OSError as e:
             print(f"  ! {rel}: 改名失败: {e}", flush=True)
             continue
+        sha = (f.get("sha256") or "").strip().lower()
+        if sha:
+            got = sha256_file(final)
+            if got != sha:
+                print(f"  ! {rel}: SHA256 不符（远端 {sha[:16]}… 本地 {got[:16]}…），删掉重下", flush=True)
+                try:
+                    final.unlink()
+                except OSError:
+                    pass
+                continue
         try:
             state.unlink()
         except OSError:
