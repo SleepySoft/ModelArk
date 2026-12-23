@@ -598,28 +598,48 @@ def _curl_path():
     return shutil.which("curl")
 
 
-def _ms_fetch_chunk(curl: str, url: str, start: int, end: int, part: Path, tries: int = 4) -> bool:
-    """拉 [start, end] 这一段到 part。低速（<300KB/s 持续 15 秒，多半是这条连接被 CDN 限速了）
-    或出错就断开换新连接重来。"""
+def _ms_stream_chunk(curl: str, url: str, start: int, end: int, work: Path, offset: int,
+                     counter: list, lock, tries: int = 4) -> bool:
+    """把 [start, end] 这一段流式写进 work 文件的 offset 位置（不落临时段文件，下载完即就位）。
+    低速（<300KB/s 持续 15 秒，多半是这条连接被 CDN 限速了）或出错就断开换新连接重来。"""
     want = end - start + 1
-    tmp = part.with_name(part.name + ".tmp")
     for attempt in range(1, tries + 1):
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        cmd = [curl, "-sS", "-L", "--fail", "-r", f"{start}-{end}", "-o", str(tmp),
+        got = 0
+        rc = -1
+        p = None
+        cmd = [curl, "-sS", "-L", "--fail", "-r", f"{start}-{end}",
                "--connect-timeout", "20", "--speed-limit", "300000", "--speed-time", "15", url]
         try:
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            with open(work, "r+b") as out:
+                out.seek(offset)
+                while True:
+                    buf = p.stdout.read(4 * 1024 * 1024)
+                    if not buf:
+                        break
+                    out.write(buf)
+                    got += len(buf)
+                    with lock:
+                        counter[0] += len(buf)
+                out.flush()
+            rc = p.wait(timeout=120)
+        except Exception:
+            rc = -1
+        try:
+            if p and p.stdout:
+                p.stdout.close()
         except Exception:
             pass
-        if tmp.exists() and tmp.stat().st_size == want:
+        if rc == 0 and got == want:
+            return True
+        # 失败/被限速掐断：回滚字节计数，下一轮从 offset 整段重写（覆盖半截数据）
+        with lock:
+            counter[0] -= got
+        if p and p.poll() is None:
             try:
-                tmp.replace(part)
-                return True
-            except OSError:
+                p.kill()
+            except Exception:
                 pass
         time.sleep(min(2 * attempt, 6))
     return False
@@ -656,8 +676,9 @@ def _ms_emit_progress(jid: str, final: Path, done: float, total: int, nconn: int
 def ms_chunk_download(repo: str, revision: str, files, d: Path, cfg: dict | None = None,
                       chunk: int = MS_CHUNK_BYTES, conns: int = MS_CHUNK_CONNS):
     """把 files 逐个下载到 d/<path>。返回 curl 路径（None 表示没有 curl，调用方改用魔搭 CLI）。
-    断点续传：每段下好就落成 .chunks/<name>.<idx>.part，重跑自动跳过已完成的段；
-    段齐了按顺序拼成 <name>.msasm 再原子改名成正式文件（拼完删掉段文件）。"""
+    每个文件切成 256MiB 段、6 段并发，每段一条全新短连接（curl Range），收到的数据直接写进
+    <name>.msasm 的对应偏移（不再先落段文件、事后拼装）。已完成的段号记在
+    .chunks/<tag>.state 里做断点续传；段全齐后原子改名成正式文件。"""
     curl = _curl_path()
     if not curl:
         return None
@@ -672,51 +693,74 @@ def ms_chunk_download(repo: str, revision: str, files, d: Path, cfg: dict | None
         final = d / rel
         final.parent.mkdir(parents=True, exist_ok=True)
         tag = hashlib.md5(rel.encode("utf-8")).hexdigest()[:10]
+        asm = final.with_name(final.name + ".msasm")
+        state = cdir / f"{tag}.state"
 
-        # aria2 时代留下的半成品/控制文件：分块下载不认它（没有控制文件就接不上），删掉重下
-        if final.exists():
-            try:
-                final.unlink()
-            except OSError:
-                print(f"[跳过] {rel} 被残留进程锁着删不掉，先下后面的文件", flush=True)
-                continue
-        ctl = final.with_name(final.name + ".aria2")
-        if ctl.exists():
-            try:
-                ctl.unlink()
-            except OSError:
-                pass
+        # 残留的正式文件、旧方案的段文件（*.part）、aria2 控制文件：都不可信，清掉
+        for old in [final] + list(cdir.glob(f"{tag}.*.part")) + list(cdir.glob(f"{tag}.*.state")) \
+                + [final.with_name(final.name + ".aria2")]:
+            if old.exists():
+                try:
+                    old.unlink()
+                except OSError:
+                    if old == final:
+                        print(f"[跳过] {rel} 被残留进程锁着删不掉，先下后面的文件", flush=True)
+                    continue
 
         n = (size + chunk - 1) // chunk if size else 1
-        parts = [cdir / f"{tag}.{i:05d}.part" for i in range(n)]
-        todo = [i for i in range(n) if not (parts[i].exists() and parts[i].stat().st_size == min(chunk, size - i * chunk))]
+        want_of = lambda i: min(chunk, size - i * chunk)
+        header = f"{tag} {rel} {size}"
+
+        # 断点续传：只有 state 头对得上、且 asm 还在，才认已完成段；否则推倒重来
+        done = set()
+        try:
+            if state.exists() and asm.exists():
+                lines = state.read_text(encoding="utf-8").splitlines()
+                if lines and lines[0] == header and asm.stat().st_size == size:
+                    done = {int(x) for x in lines[1:] if x.strip().isdigit() and int(x) < n}
+        except Exception:
+            done = set()
+        if not done:
+            for stale in (asm, state):
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+            try:
+                with open(asm, "wb") as out:
+                    out.truncate(size)
+            except OSError as e:
+                print(f"[跳过] {rel} 建临时文件失败（{e}），先下后面的文件", flush=True)
+                continue
+            state.write_text(header + "\n", encoding="utf-8")
+
+        todo = [i for i in range(n) if i not in done]
         url = f"{ep}/models/{repo}/resolve/{rev}/{quote(rel)}"
-        print(f"  · {rel}: {_bin_h(size)}，{n} 段 × {_bin_h(chunk)}，已完成 {n - len(todo)} 段，待下 {len(todo)} 段，{conns} 并发",
+        print(f"  · {rel}: {_bin_h(size)}，{n} 段 × {_bin_h(chunk)}，已完成 {len(done)} 段，待下 {len(todo)} 段，{conns} 并发",
               flush=True)
         jid = tag[:6]
 
-        def seg(i: int) -> bool:
-            start = i * chunk
-            end = min(start + chunk, size) - 1
-            return _ms_fetch_chunk(curl, url, start, end, parts[i])
+        lock = threading.Lock()
+        counter = [sum(want_of(i) for i in done)]
 
-        def done_bytes() -> int:
-            tot = 0
-            for p in parts:
-                try:
-                    tot += p.stat().st_size
-                except OSError:
-                    pass
-            return tot
+        def seg(i: int) -> bool:
+            ok = _ms_stream_chunk(curl, url, i * chunk, i * chunk + want_of(i) - 1, asm, i * chunk, counter, lock)
+            if ok:
+                with lock:
+                    with open(state, "a", encoding="utf-8") as sf:
+                        sf.write(f"{i}\n")
+                        sf.flush()
+            return ok
 
         ok = True
         if todo:
             with ThreadPoolExecutor(max_workers=max(1, conns)) as ex:
                 futs = [ex.submit(seg, i) for i in todo]
-                t0, last_t, last_b = time.time(), time.time(), done_bytes()
+                t0, last_t, last_b = time.time(), time.time(), counter[0]
                 while any(not fu.done() for fu in futs):
                     time.sleep(5)
-                    b = done_bytes()
+                    with lock:
+                        b = counter[0]
                     now = time.time()
                     dl = max(b - last_b, 0) / max(now - last_t, 1e-6)
                     _ms_emit_progress(jid, final, b, size, conns, dl, t0)
@@ -729,31 +773,16 @@ def ms_chunk_download(repo: str, revision: str, files, d: Path, cfg: dict | None
         if not ok:
             continue
 
-        # 段齐了 → 拼装 → 原子改名
-        asm = final.with_name(final.name + ".msasm")
+        # 全部段已就位 → 原子改名成正式文件，删状态文件
         try:
-            with open(asm, "wb") as out:
-                tlast = time.time()
-                for i, p in enumerate(parts):
-                    with open(p, "rb") as src:
-                        shutil.copyfileobj(src, out, 16 * 1024 * 1024)
-                    # 大文件拼装要几十秒~几分钟：定期打一行心跳，免得看门狗把"日志沉默"当成卡死
-                    if time.time() - tlast >= 20:
-                        print(f"  拼装 {rel}: {i + 1}/{len(parts)} 段", flush=True)
-                        tlast = time.time()
             os.replace(asm, final)
         except OSError as e:
-            print(f"  ! {rel}: 拼装失败: {e}", flush=True)
-            try:
-                asm.unlink()
-            except OSError:
-                pass
+            print(f"  ! {rel}: 改名失败: {e}", flush=True)
             continue
-        for p in parts:
-            try:
-                p.unlink()
-            except OSError:
-                pass
+        try:
+            state.unlink()
+        except OSError:
+            pass
         print(f"  ✔ {rel} 下载完成（{_bin_h(final.stat().st_size)}）", flush=True)
 
     try:
