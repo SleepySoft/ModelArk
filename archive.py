@@ -717,7 +717,7 @@ def ms_chunk_download(repo: str, revision: str, files, d: Path, cfg: dict | None
         try:
             if state.exists() and asm.exists():
                 lines = state.read_text(encoding="utf-8").splitlines()
-                if lines and lines[0] == header and asm.stat().st_size == size:
+                if lines and lines[0] == header:
                     done = {int(x) for x in lines[1:] if x.strip().isdigit() and int(x) < n}
         except Exception:
             done = set()
@@ -728,8 +728,7 @@ def ms_chunk_download(repo: str, revision: str, files, d: Path, cfg: dict | None
                 except OSError:
                     pass
             try:
-                with open(asm, "wb") as out:
-                    out.truncate(size)
+                open(asm, "wb").close()  # 不预分配：NTFS 上 truncate 扩大文件是逐字节写零，几十 GB 要白等十几分钟
             except OSError as e:
                 print(f"[跳过] {rel} 建临时文件失败（{e}），先下后面的文件", flush=True)
                 continue
