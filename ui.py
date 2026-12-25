@@ -462,6 +462,9 @@ class Monitor:
             except Exception:
                 log_age = None
             jobs = self._parse_jobs(logfile)
+            if not running:
+                # sync 已退出：日志里残留的最后一条进度快照（100% 时 1MB/s 之类）不是在下载
+                jobs = []
 
         # 当前正在处理的来源（日志最后一个 [开始] 行的标签；完成后自动清空）
         cur_stage = _current_stage(logfile) if logfile is not None else None
