@@ -587,7 +587,9 @@ def aria2_download_hf(repo: str, sha: str, files, d: Path, cfg: dict):
 # 跑到额度就整体卡死（开 --lowest-speed-limit 掐断还会把 aria2 挂住成僵尸）。这里改成把文件切成
 # 256MiB 的段，每段用一条全新的短连接（curl Range 请求）拉，6 段并行：每条连接都在额度内，稳定满速。
 MS_CHUNK_BYTES = 256 * 1024 * 1024
-MS_CHUNK_CONNS = 6
+# 实测（2026-12-25，64MiB 短连接测速）：本地宽带平台 ~60MB/s；6 并发总吞吐 ~40MB/s，12 并发 ~60MB/s，
+# 20 并发仍 ~54MB/s 不再涨 → 取 12。
+MS_CHUNK_CONNS = 12
 
 
 def _curl_path():
